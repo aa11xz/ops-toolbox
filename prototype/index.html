@@ -1,0 +1,1934 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>轻舟办公台 · Ops Toolbox 初版交互原型</title>
+  <style>
+    :root {
+      --bg-canvas: #F3F5F8;
+      --bg-surface: #FFFFFF;
+      --bg-subtle: #F8FAFC;
+      --bg-rail: #14213D;
+      --bg-rail-hover: #1E3159;
+      --bg-rail-active: #2563EB;
+      --border: #DCE2EC;
+      --border-strong: #CBD5E1;
+      --text-primary: #0F172A;
+      --text-secondary: #475569;
+      --text-muted: #64748B;
+      --primary: #1D4ED8;
+      --primary-hover: #1E40AF;
+      --primary-soft: #EFF6FF;
+      --ok-text: #15803D;
+      --ok-bg: #E8F7EE;
+      --ok-border: #BBF7D0;
+      --warn-text: #B45309;
+      --warn-bg: #FEF3C7;
+      --warn-border: #FDE68A;
+      --err-text: #B91C1C;
+      --err-bg: #FEE2E2;
+      --err-border: #FECACA;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.08);
+      --font-sans: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      background: var(--bg-canvas);
+      color: var(--text-primary);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select { font-family: inherit; font-size: inherit; }
+    button { cursor: pointer; }
+    button:focus-visible, input:focus-visible, select:focus-visible {
+      outline: 2px solid var(--primary);
+      outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important; }
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Shell Layout */
+    .app-shell {
+      display: flex;
+      min-height: 100vh;
+    }
+
+    /* Sidebar Rail */
+    .rail {
+      width: 248px;
+      flex-shrink: 0;
+      background: var(--bg-rail);
+      color: #E2E8F0;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 14px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+
+    .brand {
+      padding: 4px 10px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      margin-bottom: 16px;
+    }
+    .brand-kicker {
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #93C5FD;
+      font-weight: 600;
+    }
+    .brand-title {
+      font-size: 19px;
+      font-weight: 700;
+      color: #FFFFFF;
+      margin: 4px 0 2px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: #94A3B8;
+    }
+
+    .nav-section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: #64748B;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 8px 10px 6px;
+    }
+
+    .nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 10px 12px;
+      border: none;
+      border-radius: 8px;
+      background: transparent;
+      color: #CBD5E1;
+      text-align: left;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav-item:hover {
+      background: var(--bg-rail-hover);
+      color: #FFFFFF;
+    }
+    .nav-item.active {
+      background: var(--bg-rail-active);
+      color: #FFFFFF;
+      font-weight: 600;
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    }
+    .nav-item .nav-text {
+      flex: 1;
+      min-width: 0;
+    }
+    .nav-item .nav-title {
+      display: block;
+      font-size: 13.5px;
+    }
+    .nav-item .nav-desc {
+      display: block;
+      font-size: 11px;
+      opacity: 0.78;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .nav-badge {
+      font-size: 10px;
+      padding: 2px 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.14);
+      color: #E2E8F0;
+      font-weight: 600;
+    }
+    .nav-item.active .nav-badge {
+      background: rgba(255, 255, 255, 0.24);
+      color: #FFFFFF;
+    }
+
+    .rail-spacer { flex: 1; }
+
+    .privacy-box {
+      background: rgba(15, 23, 42, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+      color: #CBD5E1;
+    }
+    .privacy-box-title {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-weight: 600;
+      color: #86EFAC;
+      margin-bottom: 4px;
+    }
+
+    /* Main Workspace */
+    .main-area {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 26px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .topbar-title {
+      font-size: 16px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .proto-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 99px;
+      background: #FEF3C7;
+      color: #92400E;
+      border: 1px solid #FDE68A;
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .content {
+      padding: 22px 26px 40px;
+      max-width: 1320px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* Common UI Elements */
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-sm);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .card-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-weight: 600;
+      font-size: 13px;
+      transition: background 0.15s, border-color 0.15s, transform 0.08s;
+    }
+    .btn:hover { background: var(--bg-subtle); border-color: #94A3B8; }
+    .btn:active { transform: translateY(1px); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 6px; }
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #FFFFFF;
+    }
+    .btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    .btn-success {
+      background: var(--ok-text);
+      border-color: var(--ok-text);
+      color: #FFFFFF;
+    }
+    .btn-success:hover { background: #166534; }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 11.5px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .badge-ok { background: var(--ok-bg); color: var(--ok-text); border: 1px solid var(--ok-border); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn-text); border: 1px solid var(--warn-border); }
+    .badge-err { background: var(--err-bg); color: var(--err-text); border: 1px solid var(--err-border); }
+    .badge-info { background: var(--primary-soft); color: var(--primary); border: 1px solid #BFDBFE; }
+    .badge-neutral { background: #F1F5F9; color: #475569; border: 1px solid #E2E8F0; }
+
+    .alert {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 11px 14px;
+      border-radius: var(--radius-md);
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .alert-info { background: #EFF6FF; border: 1px solid #BFDBFE; color: #1E3A8A; }
+    .alert-warn { background: #FFFBEB; border: 1px solid #FDE68A; color: #92400E; }
+    .alert-ok { background: #F0FDF4; border: 1px solid #BBF7D0; color: #166534; }
+
+    /* Mode Switcher & Step Bar */
+    .mode-switch {
+      display: inline-flex;
+      background: #E2E8F0;
+      padding: 4px;
+      border-radius: 10px;
+      gap: 4px;
+    }
+    .mode-btn {
+      border: none;
+      background: transparent;
+      padding: 7px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .mode-btn.active {
+      background: var(--bg-surface);
+      color: var(--primary);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .step-ribbon {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .step-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-surface);
+      text-align: left;
+    }
+    .step-pill.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+    .step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 99px;
+      background: #E2E8F0;
+      color: var(--text-secondary);
+      font-weight: 700;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .step-pill.active .step-num {
+      background: var(--primary);
+      color: #FFFFFF;
+    }
+
+    /* Signature Live Pipeline Flow */
+    .pipeline-bar {
+      background: linear-gradient(90deg, #F8FAFC 0%, #EFF6FF 50%, #F8FAFC 100%);
+      border: 1px solid #CBD5E1;
+      border-radius: 12px;
+      padding: 12px 16px;
+      margin-bottom: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .pipe-nodes {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pipe-node {
+      background: #FFFFFF;
+      border: 1px solid #CBD5E1;
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 12.5px;
+    }
+    .pipe-node strong { display: block; font-size: 12.5px; color: var(--text-primary); }
+    .pipe-node span { font-size: 11px; color: var(--text-muted); }
+    .pipe-op {
+      background: #14213D;
+      color: #FFFFFF;
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .pipe-arrow { color: #64748B; font-weight: 700; }
+
+    /* Dropzone & File Chips */
+    .dropzone {
+      border: 2px dashed #CBD5E1;
+      border-radius: 12px;
+      background: var(--bg-subtle);
+      padding: 20px;
+      text-align: center;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .dropzone:hover {
+      border-color: var(--primary);
+      background: #F0F7FF;
+    }
+    .file-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .file-chip {
+      border: 1px solid var(--border);
+      background: #FFFFFF;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .file-chip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .file-name {
+      font-weight: 600;
+      font-size: 13px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Form Controls */
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+    }
+    .input, .select {
+      width: 100%;
+      padding: 7px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      background: #FFFFFF;
+      color: var(--text-primary);
+      font-size: 13px;
+    }
+    .input-sm { padding: 4px 7px; font-size: 12px; }
+
+    /* Tables */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th {
+      background: #F8FAFC;
+      color: var(--text-secondary);
+      font-weight: 700;
+      text-align: left;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td {
+      padding: 8px 12px;
+      border-bottom: 1px solid #EEF2F6;
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tbody tr:hover { background: #F8FAFC; }
+    tr.row-err { background: #FEF2F2; }
+    tr.row-warn { background: #FFFBEB; }
+    tr.row-ok { background: #F0FDF4; }
+    tr.clickable { cursor: pointer; }
+
+    /* Tabs & Filter Pills */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-muted);
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+    }
+    .tab-btn.active {
+      color: var(--primary);
+      border-bottom-color: var(--primary);
+    }
+
+    .filter-pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .pill {
+      border: 1px solid var(--border-strong);
+      background: #FFFFFF;
+      color: var(--text-secondary);
+      border-radius: 99px;
+      padding: 4px 11px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .pill.active {
+      background: var(--bg-rail);
+      color: #FFFFFF;
+      border-color: var(--bg-rail);
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .kpi-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .kpi-label { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+    .kpi-value { font-size: 22px; font-weight: 700; margin: 4px 0 2px; }
+    .kpi-note { font-size: 11.5px; color: var(--text-secondary); }
+
+    /* B4 Grey / Yellow Header Split */
+    th.b4-master { background: #E2E8F0; color: #1E293B; }
+    th.b4-daily { background: #FEF3C7; color: #78350F; }
+
+    /* Slide-over Drawer & Modal */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .backdrop.open { display: flex; }
+
+    .modal {
+      background: #FFFFFF;
+      border-radius: 14px;
+      width: min(760px, 100%);
+      max-height: 85vh;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+    }
+    .code-pre {
+      background: #0F172A;
+      color: #E2E8F0;
+      padding: 14px;
+      border-radius: 10px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow: auto;
+      max-height: 380px;
+      margin: 0;
+    }
+
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.35);
+      z-index: 45;
+      display: none;
+      justify-content: flex-end;
+    }
+    .drawer-backdrop.open { display: flex; }
+    .drawer {
+      width: min(520px, 100%);
+      background: #FFFFFF;
+      height: 100%;
+      box-shadow: -8px 0 24px rgba(15, 23, 42, 0.14);
+      display: flex;
+      flex-direction: column;
+    }
+    .drawer-head {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .drawer-body {
+      padding: 16px 20px;
+      overflow-y: auto;
+      flex: 1;
+    }
+
+    /* Image Queue Cards */
+    .img-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 12px;
+    }
+    .img-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      background: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+    }
+    .img-thumb {
+      height: 110px;
+      background: #F1F5F9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-bottom: 1px solid var(--border);
+      position: relative;
+    }
+    .img-page-num {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(15, 23, 42, 0.78);
+      color: #FFFFFF;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .img-meta {
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* OCR Workbench */
+    .ocr-split {
+      display: grid;
+      grid-template-columns: 1.15fr 1fr;
+      gap: 16px;
+    }
+    .waybill-canvas {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: #F8FAFC;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Toast */
+    .toast-stack {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 80;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .toast {
+      background: #0F172A;
+      color: #FFFFFF;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: var(--shadow-md);
+      max-width: 360px;
+    }
+
+    /* Responsive */
+    @media (max-width: 960px) {
+      .app-shell { flex-direction: column; }
+      .rail { width: 100%; height: auto; position: static; }
+      .step-ribbon { grid-template-columns: 1fr; }
+      .ocr-split { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar Navigation (Dynamically populated from TOOL_MANIFESTS) -->
+    <aside class="rail" aria-label="功能导航">
+      <div class="brand">
+        <div class="brand-kicker">OPS TOOLBOX · 原型 v1.0</div>
+        <div class="brand-title">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#60A5FA" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7l9-4 9 4-9 4-9-4z"/><path d="M3 12l9 4 9-4"/><path d="M3 17l9 4 9-4"/></svg>
+          轻舟办公台
+        </div>
+        <div class="brand-sub">免安装 · 本地算 · 发链接就能用</div>
+      </div>
+
+      <div class="nav-section-label">一期核心工作区</div>
+      <nav id="nav-active" class="nav-list"></nav>
+
+      <div class="nav-section-label" style="margin-top: 12px;">二期扩展占位</div>
+      <nav id="nav-planned" class="nav-list"></nav>
+
+      <div class="rail-spacer"></div>
+      <div class="privacy-box">
+        <div class="privacy-box-title">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          100% 浏览器本地计算
+        </div>
+        <div>您的 Excel 账单与 PDF 发票仅在当前电脑浏览器内存中解析，绝不上传至任何服务器。</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 id="page-title" class="topbar-title">物流表格合并与对账中心</h1>
+          <span class="proto-pill">阶段 1 交互原型 · 内置脱敏示范数据</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-sm" onclick="openModal('modal-arch')">插件架构说明</button>
+          <button class="btn btn-sm btn-primary" onclick="toast('提示：确认本原型体验无误后，告知我即可进入阶段 2 正式编码与 GitHub Pages 部署。')">阶段 1 验收说明</button>
+        </div>
+      </header>
+
+      <main id="workspace-root" class="content"></main>
+    </div>
+  </div>
+
+  <!-- Config / JSON Modal -->
+  <div id="modal-json" class="backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <strong>兼容配置方案（带 schemaVersion 的 merge_config.json）</strong>
+        <button class="btn btn-sm" onclick="closeModal('modal-json')">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-info">
+          <span>不再需要手改 800 多行 JSON！在网页勾选保留列、改别名或切换主键后，系统会自动同步生成此结构并缓存在浏览器本地；老版 <code>merge_config.json</code> 也可直接导入兼容。</span>
+        </div>
+        <pre id="json-preview-code" class="code-pre"></pre>
+        <div style="margin-top: 12px; display: flex; gap: 8px; justify-content: flex-end;">
+          <button class="btn btn-sm" onclick="saveCurrentPreset()">保存为浏览器常用方案</button>
+          <button class="btn btn-sm btn-primary" onclick="copyJsonPreview()">复制 JSON 配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Architecture Modal -->
+  <div id="modal-arch" class="backdrop" role="dialog" aria-modal="true">
+    <div class="modal">
+      <div class="modal-head">
+        <strong>可扩展插件架构与多 Agent 交接设计</strong>
+        <button class="btn btn-sm" onclick="closeModal('modal-arch')">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin-top:0;">左侧导航栏完全由平台注册表（<code>TOOL_MANIFESTS</code>）动态渲染，每个业务模块在 <code>tools/&lt;id&gt;/</code> 内高内聚自治：</p>
+        <ul style="padding-left: 20px; color: var(--text-secondary);">
+          <li><strong>物流对账中心</strong>：融合原 A1（三表 2合1 + 退回比对）与原 B4（固定底表逐日续填），共享同一套全文本防 19 位长数字失真读写内核。</li>
+          <li><strong>PDF 发票解析</strong>：1:1 移植原 28 字段规则与 6 级候选决策优先级。</li>
+          <li><strong>批量图片转 PDF</strong>：一期用纯前端合成，二期通过统一 <code>ExecutionProvider</code> 无缝切换至 <code>services/ocr-worker</code>。</li>
+          <li><strong>AI 快递单号与 OCR</strong>：二期规划占位，已预设外部 OCR 服务连接槽位与「左图右改」人工复核台交互规范。</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Invoice 28-Field Slide-Over Drawer -->
+  <div id="drawer-invoice" class="drawer-backdrop" role="dialog" aria-modal="true">
+    <div class="drawer">
+      <div class="drawer-head">
+        <div>
+          <strong id="drawer-inv-title">发票 28 项结构化明细</strong>
+          <div id="drawer-inv-sub" class="card-sub"></div>
+        </div>
+        <button class="btn btn-sm" onclick="closeInvoiceDrawer()">关闭</button>
+      </div>
+      <div id="drawer-inv-body" class="drawer-body"></div>
+    </div>
+  </div>
+
+  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+
+  <script>
+    // =========================================================================
+    // 1. Platform Tool Registry (Mirrors Stage 2 platform/registry/manifests)
+    // =========================================================================
+    const TOOL_MANIFESTS = [
+      {
+        id: 'logistics-reconcile',
+        name: '物流表格对账中心',
+        shortDesc: 'A1三表核对 + B4逐日续填',
+        category: 'active',
+        badge: '融合版',
+        icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/></svg>'
+      },
+      {
+        id: 'invoice-pdf',
+        name: 'PDF 发票解析',
+        shortDesc: '28字段提取与汇总导出',
+        category: 'active',
+        badge: '一期',
+        icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>'
+      },
+      {
+        id: 'image-to-pdf',
+        name: '批量图片转 PDF',
+        shortDesc: '排序合并或独立打包ZIP',
+        category: 'active',
+        badge: '轻量版',
+        icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>'
+      },
+      {
+        id: 'ocr-waybill',
+        name: 'AI 快递单号与 OCR',
+        shortDesc: '双链路识别 + 左图右改复核',
+        category: 'planned',
+        badge: '二期',
+        icon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>'
+      }
+    ];
+
+    // =========================================================================
+    // 2. Desensitized Mock Data (100% Fictional Sample Records)
+    // =========================================================================
+    const state = {
+      activeTool: 'logistics-reconcile',
+      // Logistics state
+      logMode: 'mode1', // 'mode1' (A1 3-table) | 'mode2' (B4 fixed-base)
+      logStep: 2,       // 1 | 2 | 3
+      selectedShop: '全部示范店铺',
+      joinType: 'outer',
+      leftKey: '订单编号',
+      rightKey: '订单号',
+      compareKey: '订单编号',
+      activeColTab: 'A',
+      activeSheetTab: 'anomaly',
+      statusFilter: '全部',
+      searchQuery: '',
+      // Mode 2 (B4) state
+      b4SubMode: 'append', // 'initial' | 'append'
+      b4TotalSheet: '单号明细主表',
+      b4Strict28: false,
+      b4Tab: 'merged',
+      // Mock files for Mode 1
+      files: [
+        { name: '包裹中心导出-示范店A.xlsx', role: '包裹中心导出', shop: '示范店A', rows: 6840 },
+        { name: '售后单-示范店A.xlsx', role: '售后单', shop: '示范店A', rows: 5412 },
+        { name: '包裹中心导出-示范店A退回.xlsx', role: '退回表', shop: '示范店A', rows: 96 },
+        { name: '包裹中心导出-示范店B.xlsx', role: '包裹中心导出', shop: '示范店B', rows: 4210 },
+        { name: '售后单-示范店B.xlsx', role: '售后单', shop: '示范店B', rows: 3180 },
+        { name: '包裹中心导出-示范店B退回.xlsx', role: '退回表', shop: '示范店B', rows: 48 }
+      ],
+      columns: {
+        A: [
+          { name: '运单号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '79000000001001' },
+          { name: '订单编号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '6900000000000001001' },
+          { name: '发货时间', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '2026-11-08 08:14:45' },
+          { name: '物流商', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '示范快递' },
+          { name: '包裹状态', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '已签收' },
+          { name: '当前异常类型', keep: true, alias: '', agg: 'join', rate: '8.5%', sample: '即将揽收超时' },
+          { name: '订单备注', keep: false, alias: '', agg: 'join', rate: '0.0%', sample: '' }
+        ],
+        B: [
+          { name: '售后单号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '140000000000000201' },
+          { name: '订单号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '6900000000000001001' },
+          { name: '商品名称', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '示范纯棉四件套 亲肤透气款' },
+          { name: '应付金额（元）', keep: true, alias: '', agg: 'sum', rate: '100.0%', sample: '139.00' },
+          { name: '退商品金额（元）', keep: true, alias: '', agg: 'sum_refunded', rate: '100.0%', sample: '139.00' },
+          { name: '退运费金额（元）', keep: true, alias: '', agg: 'sum_refunded', rate: '100.0%', sample: '0.00' },
+          { name: '售后状态', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '同意退款，退款成功' },
+          { name: '退货物流单号', keep: true, alias: '', agg: 'join', rate: '17.6%', sample: 'YT0000000001234' },
+          { name: '售后备注', keep: false, alias: '', agg: 'join', rate: '0.0%', sample: '' }
+        ],
+        C: [
+          { name: '运单号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '79000000001088' },
+          { name: '订单编号', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '6900000000000001088' },
+          { name: '包裹状态', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '已退回' },
+          { name: '揽件时间', keep: true, alias: '', agg: 'join', rate: '100.0%', sample: '2026-11-18 11:43:04' }
+        ]
+      },
+      // Invoice state
+      invoices: [
+        {
+          file: '电子发票_星河纺织_01.pdf',
+          status: 'ok',
+          fields: {
+            '发票号码': '26370000000000000001',
+            '开票日期': '2026年11月12日',
+            '购买方名称': '青禾电子商务示范有限公司',
+            '购买方统一社会信用代码': '91370000MA0000001X',
+            '购买方开户银行': '示范银行营业部',
+            '购买方银行账号': '6200000000000001',
+            '销售方名称': '星河纺织示范有限公司',
+            '销售方统一社会信用代码': '91370000MA0000002Y',
+            '销售方开户银行': '建设示范支行',
+            '销售方银行账号': '6200000000000002',
+            '项目名称': '*纺织产品*精梳棉坯布',
+            '规格型号': '240cm幅宽',
+            '单位': '米',
+            '数量': '4000',
+            '单价': '6.18811881',
+            '金额': '24752.48',
+            '税率/征收率': '1%',
+            '税额': '247.52',
+            '价税合计大写': '贰万伍仟圆整',
+            '价税合计': '25000.00',
+            '开票人': '张示范',
+            '收款人': '李示范',
+            '复核人': '王示范',
+            '购买方地址': '示范市高新区创业路10号',
+            '购买方电话': '0536-0000001',
+            '销售方地址': '示范市工业园纬三路88号',
+            '销售方电话': '0536-0000002'
+          }
+        },
+        {
+          file: '电子发票_云帆包装_02.pdf',
+          status: 'ok',
+          fields: {
+            '发票号码': '26370000000000000002',
+            '开票日期': '2026年11月15日',
+            '购买方名称': '青禾电子商务示范有限公司',
+            '购买方统一社会信用代码': '91370000MA0000001X',
+            '销售方名称': '云帆包装材料示范厂',
+            '销售方统一社会信用代码': '91370000MA0000003Z',
+            '项目名称': '*纸制品*快递瓦楞纸箱',
+            '规格型号': '40x30x20cm',
+            '单位': '个',
+            '数量': '2000',
+            '单价': '1.80',
+            '金额': '3600.00',
+            '税率/征收率': '13%',
+            '税额': '468.00',
+            '价税合计大写': '肆仟零陆拾捌圆整',
+            '价税合计': '4068.00',
+            '开票人': '赵示范'
+          }
+        },
+        {
+          file: '电子发票_星河纺织_03.pdf',
+          status: 'ok',
+          fields: {
+            '发票号码': '26370000000000000003',
+            '开票日期': '2026年11月18日',
+            '购买方名称': '青禾电子商务示范有限公司',
+            '购买方统一社会信用代码': '91370000MA0000001X',
+            '销售方名称': '星河纺织示范有限公司',
+            '销售方统一社会信用代码': '91370000MA0000002Y',
+            '项目名称': '*纺织产品*磨毛套件辅料',
+            '单位': '套',
+            '数量': '300',
+            '单价': '40.00',
+            '金额': '12000.00',
+            '税率/征收率': '1%',
+            '税额': '120.00',
+            '价税合计大写': '壹万贰仟壹佰贰拾圆整',
+            '价税合计': '12120.00',
+            '开票人': '张示范'
+          }
+        },
+        {
+          file: '扫描件_老式手写发票_04.pdf',
+          status: 'skipped',
+          reason: 'PDF 不存在可提取的文字层，纯扫描图片暂跳过（不中断批处理）',
+          fields: {}
+        }
+      ],
+      // Image to PDF state
+      imgMode: 'merged',
+      imgSize: 'original',
+      imgMergedName: '面单归档_20261126.pdf',
+      images: [
+        { id: 1, name: '发货回执_001.jpg', dims: '1200 × 1680 px', size: '420 KB', color: '#DBEAFE' },
+        { id: 2, name: '签收证明_002.png', dims: '1080 × 1920 px', size: '615 KB', color: '#E0E7FF' },
+        { id: 3, name: '快递面单_003.jpg', dims: '1240 × 1754 px', size: '380 KB', color: '#DCFCE7' }
+      ],
+      // Phase 2 OCR Workbench state
+      ocrUrl: 'http://127.0.0.1:8765',
+      ocrQueueIndex: 0,
+      ocrQueue: [
+        {
+          id: 1,
+          file: '面单样本_001.jpg',
+          status: '条码与 OCR 冲突，待复核',
+          barcode: '79000000001001',
+          ocr: '79000000001007 (0.892)',
+          suggested: '79000000001001',
+          detail: '条码识别结尾为 1001，OCR 将末尾模糊数字误识为 7，请核对左侧面单原图。'
+        },
+        {
+          id: 2,
+          file: '面单样本_002.jpg',
+          status: '仅 OCR 识别，待复核',
+          barcode: '（条码折痕未解码）',
+          ocr: 'YT0000000009988 (0.941)',
+          suggested: 'YT0000000009988',
+          detail: '条码区存在反光折痕，OCR 在号码行识别到 15 位圆通单号。'
+        },
+        {
+          id: 3,
+          file: '面单样本_003.jpg',
+          status: '存在多个号码，待复核',
+          barcode: '79000000002055',
+          ocr: '79000000002055 (0.961) | 79000000002056 (0.812)',
+          suggested: '79000000002055',
+          detail: '同图拍到两张相邻面单，请确认主面单号。'
+        }
+      ]
+    };
+
+    const MODE1_ROWS = [
+      { key: '6900000000000001088', shop: '示范店A', waybill: '79000000001088', conclusion: '异常：退回表独有（2合1表无记录）', kind: 'err', match: '未匹配', amount: 0 },
+      { key: '6900000000000001095', shop: '示范店A', waybill: '79000000001095', conclusion: '异常：已退回但无售后（合单部分漏售后）', kind: 'err', match: '仅包裹中心导出', amount: 0 },
+      { key: '6900000000000002011', shop: '示范店B', waybill: '79000000002011', conclusion: '反向差异：A表包裹状态已退回，但不在退回表', kind: 'err', match: '两表均命中', amount: 89.00 },
+      { key: '6900000000000001044', shop: '示范店A', waybill: '79000000001044', conclusion: '关注：已退回但售后进行中', kind: 'warn', match: '两表均命中', amount: 139.00 },
+      { key: '6900000000000002032', shop: '示范店B', waybill: '79000000002032', conclusion: '关注：已退回但售后已关闭/拒绝', kind: 'warn', match: '两表均命中', amount: 59.90 },
+      { key: '6900000000000001001', shop: '示范店A', waybill: '79000000001001', conclusion: '正常：已退回且已退款成功', kind: 'ok', match: '两表均命中', amount: 139.00 },
+      { key: '6900000000000002008', shop: '示范店B', waybill: '79000000002008', conclusion: '正常：已退回且换货成功', kind: 'ok', match: '两表均命中', amount: 0 }
+    ];
+
+    const INVOICE_FIELD_ORDER = [
+      '发票号码', '开票日期', '购买方名称', '购买方统一社会信用代码', '购买方开户银行', '购买方银行账号',
+      '销售方名称', '销售方统一社会信用代码', '销售方开户银行', '销售方银行账号', '项目名称', '规格型号',
+      '单位', '数量', '单价', '金额', '税率/征收率', '税额', '价税合计大写', '价税合计',
+      '开票人', '收款人', '复核人', '购买方地址', '购买方电话', '销售方地址', '销售方电话'
+    ];
+
+    // =========================================================================
+    // 3. Navigation & Render Dispatcher
+    // =========================================================================
+    function renderNav() {
+      const activeContainer = document.getElementById('nav-active');
+      const plannedContainer = document.getElementById('nav-planned');
+      activeContainer.innerHTML = '';
+      plannedContainer.innerHTML = '';
+
+      TOOL_MANIFESTS.forEach(tool => {
+        const btn = document.createElement('button');
+        btn.className = 'nav-item' + (state.activeTool === tool.id ? ' active' : '');
+        btn.innerHTML = `
+          ${tool.icon}
+          <span class="nav-text">
+            <span class="nav-title">${tool.name}</span>
+            <span class="nav-desc">${tool.shortDesc}</span>
+          </span>
+          <span class="nav-badge">${tool.badge}</span>
+        `;
+        btn.onclick = () => {
+          state.activeTool = tool.id;
+          renderApp();
+        };
+        (tool.category === 'planned' ? plannedContainer : activeContainer).appendChild(btn);
+      });
+    }
+
+    function renderApp() {
+      renderNav();
+      const manifest = TOOL_MANIFESTS.find(t => t.id === state.activeTool);
+      document.getElementById('page-title').textContent = manifest ? manifest.name : '';
+      const root = document.getElementById('workspace-root');
+
+      if (state.activeTool === 'logistics-reconcile') root.innerHTML = renderLogisticsPage();
+      else if (state.activeTool === 'invoice-pdf') root.innerHTML = renderInvoicePage();
+      else if (state.activeTool === 'image-to-pdf') root.innerHTML = renderImageToPdfPage();
+      else if (state.activeTool === 'ocr-waybill') root.innerHTML = renderOcrPage();
+    }
+
+    // =========================================================================
+    // 4. Module 1: Logistics Reconcile (A1 + B4 Unified)
+    // =========================================================================
+    function renderLogisticsPage() {
+      const isMode1 = state.logMode === 'mode1';
+      const keptA = state.columns.A.filter(c => c.keep).length;
+      const keptB = state.columns.B.filter(c => c.keep).length;
+      const keptC = state.columns.C.filter(c => c.keep).length;
+
+      const pipelineHtml = isMode1 ? `
+        <div class="pipeline-bar">
+          <div class="pipe-nodes">
+            <div class="pipe-node"><strong>A表：包裹中心导出</strong><span>留 ${keptA}/${state.columns.A.length} 列 · 主键 ${state.leftKey}</span></div>
+            <span class="pipe-op">${state.joinType.toUpperCase()} JOIN</span>
+            <div class="pipe-node"><strong>B表：售后单</strong><span>留 ${keptB}/${state.columns.B.length} 列 · 主键 ${state.rightKey}</span></div>
+            <span class="pipe-arrow">➔</span>
+            <div class="pipe-node"><strong>C表：退回表比对</strong><span>留 ${keptC}/${state.columns.C.length} 列 · 主键 ${state.compareKey}</span></div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm" onclick="openJsonModal()">方案 / JSON 兼容</button>
+            <button class="btn btn-sm btn-primary" onclick="runLogisticsSim()">一键运行核对</button>
+          </div>
+        </div>
+      ` : `
+        <div class="pipeline-bar">
+          <div class="pipe-nodes">
+            <div class="pipe-node"><strong>固定底表：${state.b4SubMode === 'append' ? '已有合并结果.xlsx' : '月度总账单 (' + state.b4TotalSheet + ')'}</strong><span>保留全部原始行与列结构</span></div>
+            <span class="pipe-op">运单号精确回填</span>
+            <div class="pipe-node"><strong>新单日面单表</strong><span>${state.b4Strict28 ? '严格 28 列校验' : '按表头自动对齐校验'}</span></div>
+            <span class="pipe-arrow">➔</span>
+            <div class="pipe-node"><strong>4-Sheet 滚动台账</strong><span>不覆盖已有值 · 冲突隔离</span></div>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm btn-primary" onclick="runLogisticsSim()">执行增量合并</button>
+          </div>
+        </div>
+      `;
+
+      return `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+          <div class="mode-switch" role="tablist" aria-label="业务模式切换">
+            <button class="mode-btn ${isMode1 ? 'active' : ''}" onclick="setLogMode('mode1')">模式一：三表 2合1 核对 (原 A1 升级)</button>
+            <button class="mode-btn ${!isMode1 ? 'active' : ''}" onclick="setLogMode('mode2')">模式二：固定底表逐日续填 (原 B4 融入)</button>
+          </div>
+          <span class="badge badge-info">19 位订单/运单号全程纯文本保护 · SQL NULL != NULL 隔离</span>
+        </div>
+
+        <div class="step-ribbon">
+          <button class="step-pill ${state.logStep === 1 ? 'active' : ''}" onclick="setLogStep(1)">
+            <span class="step-num">1</span>
+            <div><strong>上传与表识别</strong><div class="card-sub">自动识别店铺与表角色</div></div>
+          </button>
+          <button class="step-pill ${state.logStep === 2 ? 'active' : ''}" onclick="setLogStep(2)">
+            <span class="step-num">2</span>
+            <div><strong>规则与列配置</strong><div class="card-sub">${isMode1 ? '可视化勾选列/主键/聚合' : '选总表Sheet与校验策略'}</div></div>
+          </button>
+          <button class="step-pill ${state.logStep === 3 ? 'active' : ''}" onclick="setLogStep(3)">
+            <span class="step-num">3</span>
+            <div><strong>结果核对与导出</strong><div class="card-sub">网页即时筛选与 Excel 导出</div></div>
+          </button>
+        </div>
+
+        ${pipelineHtml}
+        ${isMode1 ? renderLogMode1Body() : renderLogMode2Body()}
+      `;
+    }
+
+    function renderLogMode1Body() {
+      if (state.logStep === 1) {
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">步骤 1：拖入物流表格并自动识别店铺</h2>
+                <div class="card-sub">支持一次拖入多家店铺的包裹导出、售后单与退回表（自动过滤 ~$ 临时锁文件）</div>
+              </div>
+              <button class="btn btn-sm btn-primary" onclick="setLogStep(2)">确认无误，去配置列与主键 ➔</button>
+            </div>
+            <div class="dropzone" onclick="toast('原型演示：已加载 2 家示范店铺共 6 份脱敏表格')">
+              <strong>点击或拖拽多个 .xlsx 文件到此处</strong>
+              <div class="card-sub">纯浏览器内存解析，不会上传文件 · 支持同时导入旧版 merge_config.json</div>
+            </div>
+            <div class="file-grid">
+              ${state.files.map((f, idx) => `
+                <div class="file-chip">
+                  <div class="file-chip-top">
+                    <span class="file-name" title="${f.name}">${f.name}</span>
+                    <span class="badge badge-neutral mono">${f.rows} 行</span>
+                  </div>
+                  <div style="display:grid; grid-template-columns:1.2fr 1fr; gap:6px;">
+                    <select class="select input-sm" onchange="updateFileRole(${idx}, this.value)">
+                      <option ${f.role==='包裹中心导出'?'selected':''}>包裹中心导出</option>
+                      <option ${f.role==='售后单'?'selected':''}>售后单</option>
+                      <option ${f.role==='退回表'?'selected':''}>退回表</option>
+                    </select>
+                    <input class="input input-sm" value="${f.shop}" onchange="updateFileShop(${idx}, this.value)" aria-label="店铺名" />
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      if (state.logStep === 2) {
+        const cols = state.columns[state.activeColTab];
+        const tabLabels = { A: 'A表 · 包裹中心导出', B: 'B表 · 售后单', C: 'C表 · 退回表' };
+        return `
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">合并主键与连接方式（替代 JSON merge 区块）</h2>
+                <div class="card-sub">切换主键后自动按分隔符拆行并保持空主键不互相碰撞</div>
+              </div>
+              <button class="btn btn-sm btn-primary" onclick="runLogisticsSim()">立即执行并查看结果 ➔</button>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="field-label">运行店铺范围</label>
+                <select class="select" onchange="state.selectedShop=this.value; renderApp()">
+                  <option ${state.selectedShop==='全部示范店铺'?'selected':''}>全部示范店铺</option>
+                  <option ${state.selectedShop==='示范店A'?'selected':''}>示范店A</option>
+                  <option ${state.selectedShop==='示范店B'?'selected':''}>示范店B</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">JOIN 合并方式</label>
+                <select class="select" onchange="state.joinType=this.value; renderApp()">
+                  <option value="outer" ${state.joinType==='outer'?'selected':''}>OUTER（全外连接 · 保留两表全部）</option>
+                  <option value="left" ${state.joinType==='left'?'selected':''}>LEFT（以 A表包裹导出为主）</option>
+                  <option value="right" ${state.joinType==='right'?'selected':''}>RIGHT（以 B表售后单为主）</option>
+                  <option value="inner" ${state.joinType==='inner'?'selected':''}>INNER（仅保留两表均命中）</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">A表 / C表 合并主键</label>
+                <select class="select" onchange="state.leftKey=this.value; state.compareKey=this.value; renderApp()">
+                  <option value="订单编号" ${state.leftKey==='订单编号'?'selected':''}>订单编号（默认，支持逗号合单拆行）</option>
+                  <option value="运单号" ${state.leftKey==='运单号'?'selected':''}>运单号</option>
+                  <option value="运单号 + 订单编号" ${state.leftKey==='运单号 + 订单编号'?'selected':''}>复合主键：运单号 + 订单编号</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">B表 合并主键</label>
+                <select class="select" onchange="state.rightKey=this.value; renderApp()">
+                  <option value="订单号" ${state.rightKey==='订单号'?'selected':''}>订单号</option>
+                  <option value="发货物流单号" ${state.rightKey==='发货物流单号'?'selected':''}>发货物流单号</option>
+                  <option value="退货物流单号" ${state.rightKey==='退货物流单号'?'selected':''}>退货物流单号</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">可视化列配置器（勾选保留、改名、排序、聚合规则）</h2>
+                <div class="card-sub">即使隐藏「售后状态」等列，系统内部仍会独立计算售后元数据，确保退回异常判定 100% 准确</div>
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-sm" onclick="toggleAllCols(true)">全选当前表</button>
+                <button class="btn btn-sm" onclick="openJsonModal()">导出/查看 JSON</button>
+              </div>
+            </div>
+            <div class="tabs">
+              ${Object.entries(tabLabels).map(([k, label]) => `
+                <button class="tab-btn ${state.activeColTab===k?'active':''}" onclick="state.activeColTab='${k}'; renderApp()">${label}</button>
+              `).join('')}
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th style="width:60px;">保留</th>
+                    <th>原始列名</th>
+                    <th>输出别名（留空沿用原名）</th>
+                    <th>主表聚合方式</th>
+                    <th>非空率</th>
+                    <th>样本值</th>
+                    <th style="width:96px;">列顺序</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${cols.map((col, idx) => `
+                    <tr>
+                      <td><input type="checkbox" ${col.keep?'checked':''} onchange="toggleColKeep(${idx}, this.checked)" /></td>
+                      <td><strong>${col.name}</strong></td>
+                      <td><input class="input input-sm" placeholder="${col.name}" value="${col.alias}" onchange="updateColAlias(${idx}, this.value)" /></td>
+                      <td>
+                        <select class="select input-sm" onchange="updateColAgg(${idx}, this.value)">
+                          <option value="join" ${col.agg==='join'?'selected':''}>join (去重拼接)</option>
+                          <option value="sum" ${col.agg==='sum'?'selected':''}>sum (数值求和)</option>
+                          <option value="sum_refunded" ${col.agg==='sum_refunded'?'selected':''}>sum_refunded (仅退款成功金额)</option>
+                          <option value="first" ${col.agg==='first'?'selected':''}>first (首条非空)</option>
+                          <option value="last" ${col.agg==='last'?'selected':''}>last (末条非空)</option>
+                          <option value="nunique" ${col.agg==='nunique'?'selected':''}>nunique (去重计数)</option>
+                        </select>
+                      </td>
+                      <td class="mono">${col.rate}</td>
+                      <td class="mono" style="color:var(--text-muted);">${col.sample || '—'}</td>
+                      <td>
+                        <button class="btn btn-sm" onclick="moveCol(${idx}, -1)" ${idx===0?'disabled':''} title="上移">↑</button>
+                        <button class="btn btn-sm" onclick="moveCol(${idx}, 1)" ${idx===cols.length-1?'disabled':''} title="下移">↓</button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+
+      // Step 3: Result preview & filter
+      const filtered = MODE1_ROWS.filter(r => {
+        if (state.selectedShop !== '全部示范店铺' && r.shop !== state.selectedShop) return false;
+        if (state.statusFilter === '异常' && r.kind !== 'err') return false;
+        if (state.statusFilter === '关注' && r.kind !== 'warn') return false;
+        if (state.statusFilter === '正常' && r.kind !== 'ok') return false;
+        if (state.searchQuery) {
+          const q = state.searchQuery.trim();
+          if (!r.key.includes(q) && !r.waybill.includes(q) && !r.conclusion.includes(q)) return false;
+        }
+        return true;
+      });
+
+      return `
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">2合1 主表唯一主键数</div>
+            <div class="kpi-value mono">11,050</div>
+            <div class="kpi-note">两表命中 7,912 · 仅A 2,504 · 仅B 634</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">退回表记录数</div>
+            <div class="kpi-value mono">144</div>
+            <div class="kpi-note">涉及 2 家示范店铺</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">需人工跟进异常/关注</div>
+            <div class="kpi-value mono" style="color:var(--err-text);">5</div>
+            <div class="kpi-note">含反向差异 1 条（A表已退回但漏登记）</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">退回单退款成功商品金额</div>
+            <div class="kpi-value mono" style="color:var(--ok-text);">¥ 28,460.50</div>
+            <div class="kpi-note">按唯一主键去重统计</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">步骤 3：网页即时核对与 5-Sheet Excel 导出</h2>
+              <div class="card-sub">可用下方状态胶囊与单号搜索直接核对，替代手写 SQL 二次筛选</div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button class="btn btn-sm" onclick="setLogStep(2)">返回调整列配置</button>
+              <button class="btn btn-sm btn-success" onclick="toast('已生成《物流2合1及退回比对_示范店A.xlsx》等 2 份 5-Sheet 样式文件（原型模拟下载）')">导出全部店铺 Excel (ZIP)</button>
+            </div>
+          </div>
+
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+            <div class="filter-pills">
+              ${['全部', '异常', '关注', '正常'].map(f => `
+                <button class="pill ${state.statusFilter===f?'active':''}" onclick="state.statusFilter='${f}'; renderApp()">${f}</button>
+              `).join('')}
+            </div>
+            <input class="input" style="max-width:260px;" placeholder="搜索订单号 / 运单号 / 结论..." value="${state.searchQuery}" oninput="state.searchQuery=this.value; renderApp()" />
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>订单号（统一主键）</th>
+                  <th>店铺</th>
+                  <th>比对结论</th>
+                  <th>2合1匹配状态</th>
+                  <th>退回运单号</th>
+                  <th style="text-align:right;">已退款金额（元）</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${filtered.map(r => `
+                  <tr class="row-${r.kind}">
+                    <td class="mono">${r.key}</td>
+                    <td>${r.shop}</td>
+                    <td><span class="badge badge-${r.kind}">${r.conclusion}</span></td>
+                    <td>${r.match}</td>
+                    <td class="mono">${r.waybill}</td>
+                    <td class="mono" style="text-align:right;">${r.amount.toFixed(2)}</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">无匹配记录</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderLogMode2Body() {
+      return `
+        <div class="alert alert-ok">
+          <strong>固定底表安全保护已启用（原 B4 核心机制）：</strong>
+          <span>① 严格保留月度底表全部行顺序，不新增列；② 若某行单日区域已有值，本次绝不覆盖；③ 重复或冲突运单号自动隔离进入「重复冲突」表，不强行写入。</span>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">选择固定底表续填方式与工作表</h2>
+              <div class="card-sub">默认放宽 28 列硬限制，改为按表头列名自动校验对齐</div>
+            </div>
+            <div class="mode-switch">
+              <button class="mode-btn ${state.b4SubMode==='initial'?'active':''}" onclick="state.b4SubMode='initial'; renderApp()">首次合并 (月度总表 + 单日表)</button>
+              <button class="mode-btn ${state.b4SubMode==='append'?'active':''}" onclick="state.b4SubMode='append'; renderApp()">继续追加 (已有结果 + 新单日表)</button>
+            </div>
+          </div>
+
+          <div class="form-grid" style="margin-bottom:14px;">
+            <div>
+              <label class="field-label">${state.b4SubMode==='initial' ? '底表：月度总账单工作表（已智能评分推荐）' : '已有合并结果主表'}</label>
+              <select class="select" onchange="state.b4TotalSheet=this.value; renderApp()">
+                <option value="单号明细主表" ${state.b4TotalSheet==='单号明细主表'?'selected':''}>单号明细主表（评分 105 · 推荐 · 约 28,132 行）</option>
+                <option value="月度账单汇总" ${state.b4TotalSheet==='月度账单汇总'?'selected':''}>月度账单汇总（评分 -40 · 已自动降权）</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">单日表列结构校验模式</label>
+              <select class="select" onchange="state.b4Strict28=(this.value==='strict'); renderApp()">
+                <option value="auto" ${!state.b4Strict28?'selected':''}>按表头列名自动对齐校验（推荐 · 抗列数变化）</option>
+                <option value="strict" ${state.b4Strict28?'selected':''}>严格 28 列旧模式校验</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="tabs">
+            <button class="tab-btn ${state.b4Tab==='merged'?'active':''}" onclick="state.b4Tab='merged'; renderApp()">合并结果（灰总表 / 黄单日分区）</button>
+            <button class="tab-btn ${state.b4Tab==='conflict'?'active':''}" onclick="state.b4Tab='conflict'; renderApp()">重复冲突 (2)</button>
+            <button class="tab-btn ${state.b4Tab==='unmatched'?'active':''}" onclick="state.b4Tab='unmatched'; renderApp()">未匹配数据 (1)</button>
+          </div>
+
+          ${state.b4Tab === 'merged' ? `
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="b4-master">账单日期</th>
+                    <th class="b4-master">运单号</th>
+                    <th class="b4-master">结算重量</th>
+                    <th class="b4-master">快递费（元）</th>
+                    <th class="b4-daily">发货时间 (单日)</th>
+                    <th class="b4-daily">网点名称 (单日)</th>
+                    <th class="b4-daily">回填状态</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">2026-11-17</td>
+                    <td class="mono">79000000001001</td>
+                    <td class="mono">1.25</td>
+                    <td class="mono">4.80</td>
+                    <td class="mono">2026-11-17 18:10:02</td>
+                    <td>示范中心仓</td>
+                    <td><span class="badge badge-ok">本次成功填入</span></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">2026-11-16</td>
+                    <td class="mono">79000000000952</td>
+                    <td class="mono">0.80</td>
+                    <td class="mono">3.50</td>
+                    <td class="mono">2026-11-16 14:22:11</td>
+                    <td>示范分拨站</td>
+                    <td><span class="badge badge-neutral">原有数据（已保护未覆盖）</span></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          ` : state.b4Tab === 'conflict' ? `
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>批次</th><th>问题类型</th><th>运单号</th><th>总表行号</th><th>单日行号</th><th>原因</th><th>处理方式</th></tr></thead>
+                <tbody>
+                  <tr class="row-warn"><td>中通1118</td><td>重复/冲突</td><td class="mono">79000000001120</td><td class="mono">1042</td><td class="mono">88</td><td>原单日区域已有数据</td><td>未覆盖已有数据</td></tr>
+                  <tr class="row-warn"><td>中通1118</td><td>重复运单号</td><td class="mono">79000000001199</td><td class="mono">2108,2109</td><td>—</td><td>总表运单号重复</td><td>未强行写入单日数据</td></tr>
+                </tbody>
+              </table>
+            </div>
+          ` : `
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>批次</th><th>来源工作表</th><th>行号</th><th>问题类型</th><th>运单号</th><th>原因</th></tr></thead>
+                <tbody>
+                  <tr><td>中通1118</td><td>Sheet1</td><td class="mono">315</td><td>未匹配</td><td class="mono">79000000009999</td><td>单日运单号在已有合并结果中不存在</td></tr>
+                </tbody>
+              </table>
+            </div>
+          `}
+
+          <div style="margin-top:14px; display:flex; gap:8px; justify-content:flex-end;">
+            <button class="btn btn-sm" onclick="toast('已下载 JSON 运行审计报告（含 SHA-256 与写前核验指标）')">导出运行报告 JSON</button>
+            <button class="btn btn-sm btn-success" onclick="toast('已导出《运单号完整合并结果_累计补充.xlsx》（4个标准工作表）')">导出 4-Sheet 合并结果 Excel</button>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 5. Module 2: PDF Invoice Parser (B1-PDF)
+    // =========================================================================
+    function renderInvoicePage() {
+      const okList = state.invoices.filter(i => i.status === 'ok');
+      const skipped = state.invoices.filter(i => i.status === 'skipped');
+      const sumTotal = okList.reduce((acc, cur) => acc + parseFloat(cur.fields['价税合计'] || '0'), 0);
+
+      return `
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">批量拖入电子发票 PDF（1:1 移植 28 字段规则引擎）</h2>
+              <div class="card-sub">自动过滤无文字层的纯扫描件 PDF，点击任意结果行可展开右侧查看全部 28 项字段</div>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="toast('已导出单文件《发票汇总及明细.xlsx》')">导出合并单文件 Excel</button>
+              <button class="btn btn-sm btn-success" onclick="toast('已打包导出 ZIP：含按销售方命名的单张明细 .xlsx + 汇总结果.xlsx + 文件对应关系.xlsx')">导出完整 ZIP 包（1:1 还原）</button>
+            </div>
+          </div>
+          <div class="dropzone" onclick="toast('原型演示：已加载 4 份脱敏发票 PDF（3 份解析成功，1 份扫描件自动跳过）')">
+            <strong>点击或拖拽多个 .pdf 电子发票到此处</strong>
+            <div class="card-sub">支持含坐标布局匹配、小写金额锚点优先、20位发票号兜底、购买方/销售方左右区识别</div>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div class="kpi-card"><div class="kpi-label">待处理 PDF 总数</div><div class="kpi-value mono">${state.invoices.length}</div><div class="kpi-note">全部在浏览器本地读取</div></div>
+          <div class="kpi-card"><div class="kpi-label">解析成功</div><div class="kpi-value mono" style="color:var(--ok-text);">${okList.length}</div><div class="kpi-note">平均提取 20+ 结构化字段</div></div>
+          <div class="kpi-card"><div class="kpi-label">跳过（无文字层）</div><div class="kpi-value mono" style="color:var(--warn-text);">${skipped.length}</div><div class="kpi-note">不中断整批任务</div></div>
+          <div class="kpi-card"><div class="kpi-label">成功发票价税合计</div><div class="kpi-value mono">¥ ${sumTotal.toLocaleString('zh-CN', { minimumFractionDigits: 2 })}</div><div class="kpi-note">7 项汇总字段自动对齐</div></div>
+        </div>
+
+        ${skipped.map(s => `
+          <div class="alert alert-warn">
+            <strong>已跳过 ${s.file}：</strong><span>${s.reason}</span>
+          </div>
+        `).join('')}
+
+        <div class="card">
+          <div class="card-header">
+            <div><h2 class="card-title">汇总结果预览（点击任意行查看 28 项字段明细）</h2></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>来源文件</th>
+                  <th>发票号码</th>
+                  <th>开票日期</th>
+                  <th>购买方名称</th>
+                  <th>销售方名称</th>
+                  <th style="text-align:right;">金额</th>
+                  <th style="text-align:right;">税额</th>
+                  <th style="text-align:right;">价税合计</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${okList.map((inv, idx) => `
+                  <tr class="clickable" onclick="openInvoiceDrawer('${inv.file}')">
+                    <td><strong>${inv.file}</strong></td>
+                    <td class="mono">${inv.fields['发票号码'] || ''}</td>
+                    <td class="mono">${inv.fields['开票日期'] || ''}</td>
+                    <td>${inv.fields['购买方名称'] || ''}</td>
+                    <td>${inv.fields['销售方名称'] || ''}</td>
+                    <td class="mono" style="text-align:right;">${inv.fields['金额'] || ''}</td>
+                    <td class="mono" style="text-align:right;">${inv.fields['税额'] || ''}</td>
+                    <td class="mono" style="text-align:right; font-weight:700;">${inv.fields['价税合计'] || ''}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. Module 3: Batch Image to PDF (Lightweight B3)
+    // =========================================================================
+    function renderImageToPdfPage() {
+      return `
+        <div class="alert alert-info">
+          <strong>当前为纯前端极速图片 PDF 模式（无 OCR 文字层）：</strong>
+          <span>适合快速把发货回执、快递面单、单据拍照合并成一个 PDF 归档。需要生成可复制文字的 OCR PDF，可在二期连接本地 OCR 服务一键开启。</span>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">输出排版设置</h2>
+              <div class="card-sub">支持 JPG / PNG / WEBP / BMP 本地合成，画质零服务端压缩</div>
+            </div>
+            <button class="btn btn-sm btn-primary" onclick="toast('已合成并下载《' + state.imgMergedName + '》（共 ' + state.images.length + ' 页，原型模拟）')">立即生成并下载 PDF</button>
+          </div>
+          <div class="form-grid">
+            <div>
+              <label class="field-label">导出方式</label>
+              <select class="select" onchange="state.imgMode=this.value; renderApp()">
+                <option value="merged" ${state.imgMode==='merged'?'selected':''}>合并为一个多页 PDF</option>
+                <option value="separate" ${state.imgMode==='separate'?'selected':''}>每张图片生成独立 PDF（打包 ZIP）</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">页面尺寸适配</label>
+              <select class="select" onchange="state.imgSize=this.value; renderApp()">
+                <option value="original" ${state.imgSize==='original'?'selected':''}>按图片原始尺寸（1:1 无裁剪）</option>
+                <option value="a4" ${state.imgSize==='a4'?'selected':''}>A4 纵向居中适配（适合打印）</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">合并文件名</label>
+              <input class="input" value="${state.imgMergedName}" oninput="state.imgMergedName=this.value" ${state.imgMode==='separate'?'disabled':''} />
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div><h2 class="card-title">待转换图片队列（共 ${state.images.length} 张 · 可调整页序）</h2></div>
+            <button class="btn btn-sm" onclick="resetMockImages()">重置示例图片</button>
+          </div>
+          <div class="img-grid">
+            ${state.images.map((img, idx) => `
+              <div class="img-card">
+                <div class="img-thumb" style="background:${img.color};">
+                  <span class="img-page-num">第 ${idx + 1} 页</span>
+                  <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#334155" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+                </div>
+                <div class="img-meta">
+                  <div class="file-name" title="${img.name}">${img.name}</div>
+                  <div class="card-sub mono">${img.dims} · ${img.size}</div>
+                  <div style="display:flex; gap:6px;">
+                    <button class="btn btn-sm" onclick="moveImg(${idx}, -1)" ${idx===0?'disabled':''}>前移</button>
+                    <button class="btn btn-sm" onclick="moveImg(${idx}, 1)" ${idx===state.images.length-1?'disabled':''}>后移</button>
+                    <button class="btn btn-sm" style="margin-left:auto;color:var(--err-text);" onclick="removeImg(${idx})">移除</button>
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. Module 4: Phase 2 AI OCR Workbench Preview
+    // =========================================================================
+    function renderOcrPage() {
+      const remaining = state.ocrQueue.length - state.ocrQueueIndex;
+      const current = state.ocrQueue[state.ocrQueueIndex];
+
+      return `
+        <div class="alert alert-warn">
+          <strong>二期功能预览（当前一期不含 165MB OCR 模型）：</strong>
+          <span>此模块依赖仓库内 <code>services/ocr-worker/</code> 在带显卡本机或内网启动的 Python 服务，模型权重将托管于 GitHub Releases 按需下载。以下交互展示了改造后的「左图右改」复核体验。</span>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">本地 / 内网 OCR 服务连接槽位（预留）</h2>
+              <div class="card-sub">前端通过统一 ExecutionProvider 抽象调用，配置地址后即可无缝解锁双链路单号识别与可搜索 PDF</div>
+            </div>
+            <button class="btn btn-sm" onclick="toast('二期接口未启动：请在阶段 2 完成后按 services/ocr-worker/README 启动推理服务')">测试服务连接</button>
+          </div>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+            <input class="input" style="max-width:340px;" value="${state.ocrUrl}" oninput="state.ocrUrl=this.value" />
+            <span class="badge badge-neutral">状态：未连接（二期开放）</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">概念演示：快递单号「左图右改」人工智能辅助复核台</h2>
+              <div class="card-sub">自动采用条码与 OCR 一致的 98 张，仅把需要人工看图的冲突/异常单推进本复核队列</div>
+            </div>
+            <span class="badge badge-${remaining > 0 ? 'warn' : 'ok'}">待复核队列：剩余 ${remaining} / ${state.ocrQueue.length} 张</span>
+          </div>
+
+          ${remaining > 0 ? `
+            <div class="ocr-split">
+              <div class="waybill-canvas">
+                <svg width="100%" viewBox="0 0 380 230" style="max-width:380px; background:#fff; border:1px solid #cbd5e1; border-radius:8px;">
+                  <rect x="12" y="12" width="356" height="206" rx="4" fill="#ffffff" stroke="#94a3b8" stroke-dasharray="4 3"/>
+                  <text x="24" y="38" font-size="14" font-weight="bold" fill="#0f172a">示范快递 · 电子面单 (${current.file})</text>
+                  <rect x="24" y="52" width="332" height="58" rx="4" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+                  <g fill="#0f172a">
+                    <rect x="40" y="62" width="4" height="36"/><rect x="48" y="62" width="2" height="36"/><rect x="54" y="62" width="6" height="36"/>
+                    <rect x="65" y="62" width="3" height="36"/><rect x="73" y="62" width="5" height="36"/><rect x="84" y="62" width="2" height="36"/>
+                    <rect x="92" y="62" width="7" height="36"/><rect x="104" y="62" width="3" height="36"/><rect x="114" y="62" width="4" height="36"/>
+                    <rect x="124" y="62" width="6" height="36"/><rect x="136" y="62" width="2" height="36"/><rect x="145" y="62" width="5" height="36"/>
+                    <rect x="156" y="62" width="3" height="36"/><rect x="166" y="62" width="7" height="36"/><rect x="180" y="62" width="4" height="36"/>
+                  </g>
+                  <text x="196" y="86" font-size="11" fill="#1d4ed8" font-weight="bold">ZXing 条码高亮框</text>
+                  <rect x="24" y="124" width="332" height="38" rx="4" fill="#fef3c7" stroke="#d97706" stroke-width="2"/>
+                  <text x="34" y="148" font-size="15" font-family="monospace" font-weight="bold" fill="#92400e">${current.suggested}</text>
+                  <text x="228" y="148" font-size="11" fill="#b45309" font-weight="bold">PaddleOCR 数字行</text>
+                  <text x="24" y="192" font-size="12" fill="#64748b">寄件人 / 收件人信息已脱敏打码（不写入导出表）</text>
+                </svg>
+                <div class="card-sub">提示：真实使用时直接渲染原图并支持滚轮局部放大条码区</div>
+              </div>
+
+              <div style="display:flex; flex-direction:column; gap:12px;">
+                <div><span class="badge badge-warn">${current.status}</span></div>
+                <div style="font-size:13px; color:var(--text-secondary);">${current.detail}</div>
+                <div style="background:var(--bg-subtle); border:1px solid var(--border); border-radius:8px; padding:10px 12px; font-size:12.5px;">
+                  <div><strong>条码解码：</strong><span class="mono">${current.barcode}</span></div>
+                  <div style="margin-top:4px;"><strong>OCR 候选：</strong><span class="mono">${current.ocr}</span></div>
+                </div>
+                <div>
+                  <label class="field-label">最终确认单号（可直接修改或回车确认）</label>
+                  <input id="ocr-confirm-input" class="input mono" value="${current.suggested}" onkeydown="if(event.key==='Enter') confirmOcrNext()" />
+                </div>
+                <div style="display:flex; gap:8px;">
+                  <button class="btn btn-primary" onclick="confirmOcrNext()">确认采用并跳下一张 (Enter)</button>
+                  <button class="btn" onclick="confirmOcrNext()">跳过留空</button>
+                </div>
+              </div>
+            </div>
+          ` : `
+            <div style="text-align:center; padding:26px 12px;">
+              <span class="badge badge-ok" style="font-size:13px; padding:5px 12px;">全部 3 张待复核样本已处理完毕！</span>
+              <p class="card-sub" style="margin:10px 0 14px;">无需在 Excel 和文件夹之间反复切换，可直接导出最终无冲突的单号明细表。</p>
+              <button class="btn btn-sm btn-success" onclick="toast('已导出复核完成后的《快递单号识别结果.xlsx》')">导出最终 Excel</button>
+              <button class="btn btn-sm" onclick="state.ocrQueueIndex=0; renderApp()">重新演示复核队列</button>
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 8. Interactive Handlers
+    // =========================================================================
+    function setLogMode(mode) { state.logMode = mode; state.logStep = 2; renderApp(); }
+    function setLogStep(step) { state.logStep = step; renderApp(); }
+    function updateFileRole(idx, val) { state.files[idx].role = val; renderApp(); toast('已更新文件归属角色'); }
+    function updateFileShop(idx, val) { state.files[idx].shop = val.trim() || '未命名店铺'; }
+    function toggleColKeep(idx, checked) { state.columns[state.activeColTab][idx].keep = checked; renderApp(); }
+    function updateColAlias(idx, val) { state.columns[state.activeColTab][idx].alias = val.trim(); }
+    function updateColAgg(idx, val) { state.columns[state.activeColTab][idx].agg = val; }
+    function toggleAllCols(checked) {
+      state.columns[state.activeColTab].forEach(c => { c.keep = checked; });
+      renderApp();
+    }
+    function moveCol(idx, dir) {
+      const list = state.columns[state.activeColTab];
+      const target = idx + dir;
+      if (target < 0 || target >= list.length) return;
+      [list[idx], list[target]] = [list[target], list[idx]];
+      renderApp();
+    }
+    function runLogisticsSim() {
+      state.logStep = 3;
+      renderApp();
+      toast('本地 Worker 核对完成（原型模拟）');
+    }
+
+    function openJsonModal() {
+      const cfg = {
+        schemaVersion: 2,
+        mode: state.logMode,
+        merge: {
+          join_type: state.joinType,
+          left_table: '包裹中心导出',
+          left_key: state.leftKey,
+          right_table: '售后单',
+          right_key: state.rightKey,
+          compare_table: '退回表',
+          compare_key: state.compareKey
+        },
+        tables: {
+          包裹中心导出: { columns: state.columns.A.map(c => ({ name: c.name, keep: c.keep, alias: c.alias, agg: c.agg })) },
+          售后单: { columns: state.columns.B.map(c => ({ name: c.name, keep: c.keep, alias: c.alias, agg: c.agg })) },
+          退回表: { columns: state.columns.C.map(c => ({ name: c.name, keep: c.keep, alias: c.alias, agg: c.agg })) }
+        }
+      };
+      document.getElementById('json-preview-code').textContent = JSON.stringify(cfg, null, 2);
+      openModal('modal-json');
+    }
+    function saveCurrentPreset() {
+      toast('已保存当前方案至浏览器 localStorage（原型演示）');
+      closeModal('modal-json');
+    }
+    function copyJsonPreview() {
+      const txt = document.getElementById('json-preview-code').textContent;
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {});
+      toast('已复制 JSON 配置到剪贴板');
+    }
+
+    function openInvoiceDrawer(fileName) {
+      const inv = state.invoices.find(i => i.file === fileName);
+      if (!inv) return;
+      document.getElementById('drawer-inv-title').textContent = inv.file;
+      document.getElementById('drawer-inv-sub').textContent = '发票号码：' + (inv.fields['发票号码'] || '');
+      const body = document.getElementById('drawer-inv-body');
+      body.innerHTML = `
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th style="width:42%;">字段名</th><th>提取值</th></tr></thead>
+            <tbody>
+              ${INVOICE_FIELD_ORDER.map(k => `
+                <tr>
+                  <td><strong>${k}</strong></td>
+                  <td class="mono">${inv.fields[k] ? inv.fields[k] : '<span style="color:#94a3b8;">（空）</span>'}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      document.getElementById('drawer-invoice').classList.add('open');
+    }
+    function closeInvoiceDrawer() {
+      document.getElementById('drawer-invoice').classList.remove('open');
+    }
+
+    function moveImg(idx, dir) {
+      const target = idx + dir;
+      if (target < 0 || target >= state.images.length) return;
+      [state.images[idx], state.images[target]] = [state.images[target], state.images[idx]];
+      renderApp();
+    }
+    function removeImg(idx) {
+      if (state.images.length <= 1) return toast('至少保留一张示范图片');
+      state.images.splice(idx, 1);
+      renderApp();
+    }
+    function resetMockImages() {
+      state.images = [
+        { id: 1, name: '发货回执_001.jpg', dims: '1200 × 1680 px', size: '420 KB', color: '#DBEAFE' },
+        { id: 2, name: '签收证明_002.png', dims: '1080 × 1920 px', size: '615 KB', color: '#E0E7FF' },
+        { id: 3, name: '快递面单_003.jpg', dims: '1240 × 1754 px', size: '380 KB', color: '#DCFCE7' }
+      ];
+      renderApp();
+    }
+
+    function confirmOcrNext() {
+      state.ocrQueueIndex = Math.min(state.ocrQueue.length, state.ocrQueueIndex + 1);
+      renderApp();
+      toast('已记录复核结果');
+    }
+
+    function openModal(id) { document.getElementById(id).classList.add('open'); }
+    function closeModal(id) { document.getElementById(id).classList.remove('open'); }
+
+    function toast(msg) {
+      const stack = document.getElementById('toast-stack');
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = msg;
+      stack.appendChild(el);
+      setTimeout(() => el.remove(), 3200);
+    }
+
+    // Close dialogs on backdrop click
+    document.querySelectorAll('.backdrop').forEach(b => {
+      b.addEventListener('click', e => { if (e.target === b) b.classList.remove('open'); });
+    });
+    document.getElementById('drawer-invoice').addEventListener('click', e => {
+      if (e.target.id === 'drawer-invoice') closeInvoiceDrawer();
+    });
+
+    renderApp();
+  </script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 2,
+  "shop_aliases": {
+    "示范店A": ["示范店A", "示范A"],
+    "示范店B": ["示范店B", "示范B"]
+  },
+  "merge": {
+    "join_type": "outer",
+    "unified_key_name": "订单号",
+    "left_table": "包裹中心导出",
+    "left_key": "订单编号",
+    "left_split_delim": ",",
+    "left_dedup_by": ["运单号", "订单编号", "发货时间"],
+    "right_table": "售后单",
+    "right_key": "订单号",
+    "right_split_delim": "",
+    "right_dedup_by": ["售后单号"],
+    "compare_table": "退回表",
+    "compare_key": "订单编号",
+    "compare_split_delim": ",",
+    "compare_dedup_by": ["运单号", "订单编号", "发货时间"],
+    "null_key_values": ["", "-", "nan", "None", "null", "NULL"],
+    "output_sheets": {
+      "summary": true,
+      "return_anomaly": true,
+      "return_compare": true,
+      "merged_master_1row_per_key": true,
+      "merged_detail": true
+    }
+  },
+  "tables": {
+    "包裹中心导出": {
+      "role": "A表（左表，参与 2合1 合并）",
+      "file_keyword": "包裹",
+      "exclude_keyword": "退回",
+      "columns": [
+        { "name": "运单号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 100, "sample": "79000000001001" },
+        { "name": "订单编号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 100, "sample": "6900000000000001001" },
+        { "name": "发货时间", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 90, "sample": "2026-11-08 08:14:45" },
+        { "name": "物流商", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 2, "sample": "示范快递" },
+        { "name": "包裹状态", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 5, "sample": "已签收" }
+      ]
+    },
+    "售后单": {
+      "role": "B表（右表，参与 2合1 合并）",
+      "file_keyword": "售后",
+      "exclude_keyword": "",
+      "columns": [
+        { "name": "售后单号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 80, "sample": "140000000000000201" },
+        { "name": "订单号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 80, "sample": "6900000000000001001" },
+        { "name": "应付金额（元）", "keep": true, "alias": "", "agg": "sum", "non_empty_rate": "100.0%", "nunique": 20, "sample": "139.00" },
+        { "name": "退商品金额（元）", "keep": true, "alias": "", "agg": "sum_refunded", "non_empty_rate": "100.0%", "nunique": 20, "sample": "139.00" },
+        { "name": "售后状态", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 4, "sample": "同意退款，退款成功" }
+      ]
+    },
+    "退回表": {
+      "role": "C表（与 2合1 结果做比对的退回表）",
+      "file_keyword": "退回",
+      "exclude_keyword": "",
+      "columns": [
+        { "name": "运单号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 12, "sample": "79000000001088" },
+        { "name": "订单编号", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 12, "sample": "6900000000000001088" },
+        { "name": "包裹状态", "keep": true, "alias": "", "agg": "join", "non_empty_rate": "100.0%", "nunique": 1, "sample": "已退回" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.vite/
+*.xlsx
+*.xls
+*.pdiparams
+*.pdmodel
+*.onnx
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+.DS_Store
+Thumbs.db

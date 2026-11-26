@@ -1,0 +1,8 @@
+PyMuPDF
+openpyxl
+PaddleOCR
+Pillow
+opencv-python
+zxing-cpp==2.3.0
+
+# PaddlePaddle 请根据本机 CPU 或 CUDA 环境单独安装，避免覆盖 GPU 版本。

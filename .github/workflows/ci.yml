@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+      - name: Install lightweight test dependency (Pillow)
+        run: python -m pip install pillow
       - name: Run OCR worker unit tests (stdlib)
         working-directory: services/ocr-worker
         run: python -m unittest discover -s tests -v

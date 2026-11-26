@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import type { ParsedWorkbook } from '../../../platform/excel/excelIo';
-import { keyOf } from '../../../platform/excel/excelIo';
+import {
+  keyOf,
+  readWorkbookSheets,
+  writeStyledWorkbook,
+  type ParsedWorkbook,
+} from '../../../platform/excel/excelIo';
 import {
   createDefaultLogisticsConfig,
   migrateLogisticsConfig,
+  sanitizeConfigForStorage,
   TABLE_A,
   TABLE_B,
   TABLE_C,
 } from '../schema';
-import { inspectTotalCandidates } from '../core/scanner';
-import { runTwoInOneForShop } from '../core/twoInOneEngine';
+import { detectSimilarGroups, inspectTotalCandidates } from '../core/scanner';
+import {
+  buildMergeOnlySheetSpecs,
+  runTwoInOneForShop,
+} from '../core/twoInOneEngine';
 import {
   MERGED_SHEET,
   runFixedBaseAppend,
@@ -75,6 +83,58 @@ describe('Logistics Reconcile Mode 1 (A1 Engine)', () => {
     expect(res.stats.conclusionCounts['异常：已退回但无售后（合单部分漏售后）']).toBe(1);
     expect(res.stats.reverseOnlyIn2in1Ret).toBe(1);
     expect(res.stats.anomalyTotal).toBe(2);
+  });
+
+  it('supports Step 3 merge-only without Table C and writes dual-color 2-row banner Excel', async () => {
+    const cfg = createDefaultLogisticsConfig();
+    cfg.tableLabels = { A: '订单表', B: '结算表', C: '核对表' };
+    const leftRaw = [{ 运单号: '79000000001001', 订单编号: '6900000000000001001' }];
+    const rightRaw = [{ 售后单号: 'AS01', 订单号: '6900000000000001001', '退商品金额（元）': '88.00' }];
+
+    const res = runTwoInOneForShop(
+      '默认分组',
+      leftRaw,
+      ['运单号', '订单编号'],
+      rightRaw,
+      ['售后单号', '订单号', '退商品金额（元）'],
+      [],
+      [],
+      cfg,
+    );
+
+    expect(res.hasTableC).toBe(false);
+    expect(res.masterZones.sysCount).toBe(3);
+    expect(res.masterZones.aCount).toBe(3);
+    expect(res.masterZones.bCount).toBe(4);
+
+    const specs = buildMergeOnlySheetSpecs(res, cfg.tableLabels);
+    expect(specs.map((s) => s.name)).toEqual(['合并汇总', '合并主表(一单一行)', '合并明细表']);
+    expect(specs[1].groupBanners?.map((b) => b.label)).toEqual(['系统核对区', '订单表', '结算表']);
+    expect(specs[1].boundaryCols?.length).toBe(2);
+
+    const buf = await writeStyledWorkbook(specs);
+    const parsedBack = readWorkbookSheets(buf);
+    expect(parsedBack.sheetNames).toEqual(['合并汇总', '合并主表(一单一行)', '合并明细表']);
+    const masterGrid = parsedBack.sheets['合并主表(一单一行)'];
+    expect(masterGrid[0][0]).toBe('系统核对区');
+    expect(masterGrid[1]).toEqual(res.masterHeaders);
+    expect(masterGrid[2][0]).toBe('6900000000000001001');
+  });
+
+  it('strips sample data and shop aliases in sanitizeConfigForStorage and detects similar groups', () => {
+    const cfg = createDefaultLogisticsConfig();
+    cfg.shop_aliases = { 示例组: ['示例'] };
+    cfg.tables[TABLE_A].columns = [
+      { name: '订单编号', keep: true, alias: '', agg: 'join', non_empty_rate: '100%', nunique: 5, sample: '6900000000000001001' },
+    ];
+    const clean = sanitizeConfigForStorage(cfg);
+    expect(clean.shop_aliases).toEqual({});
+    expect(clean.tables[TABLE_A].columns[0].sample).toBeUndefined();
+    expect(clean.tables[TABLE_A].columns[0].non_empty_rate).toBeUndefined();
+
+    expect(detectSimilarGroups(['甲店', '甲店旗舰', '乙店'])).toEqual([
+      { shortName: '甲店', longName: '甲店旗舰' },
+    ]);
   });
 
   it('migrates legacy v1 merge_config.json cleanly while preserving settings', () => {

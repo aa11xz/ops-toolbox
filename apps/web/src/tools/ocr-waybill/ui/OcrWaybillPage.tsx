@@ -104,7 +104,7 @@ export default function OcrWaybillPage() {
           <div>
             <h2 className="card-title">本地 / 内网 OCR 推理服务配置（预留接口）</h2>
             <div className="card-sub">
-              在带显卡主机启动 services/ocr-worker 后，在此填入服务地址即可解锁二期 OCR 能力
+              在带显卡电脑启动本地识别服务后，在此填入服务地址即可解锁图片自动识别单号
             </div>
           </div>
           <span className={`badge badge-${connStatus === 'ok' ? 'ok' : 'neutral'}`}>

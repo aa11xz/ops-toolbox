@@ -12,39 +12,42 @@ import {
 
 interface ColumnConfiguratorProps {
   config: LogisticsConfig;
+  showTableC?: boolean;
   onChange: (next: LogisticsConfig) => void;
   onOpenJson: () => void;
 }
 
-const TAB_LABELS: Array<{ key: TableRoleName; label: string }> = [
-  { key: TABLE_A, label: 'A表 · 包裹中心导出' },
-  { key: TABLE_B, label: 'B表 · 售后单' },
-  { key: TABLE_C, label: 'C表 · 退回表' },
-];
-
 const AGG_OPTIONS: Array<{ value: AggType; label: string }> = [
-  { value: 'join', label: 'join (去重拼接)' },
-  { value: 'sum', label: 'sum (数值求和)' },
-  { value: 'sum_refunded', label: 'sum_refunded (仅退款成功金额)' },
-  { value: 'first', label: 'first (首条非空)' },
-  { value: 'last', label: 'last (末条非空)' },
-  { value: 'min', label: 'min (最小值)' },
-  { value: 'max', label: 'max (最大值)' },
-  { value: 'count', label: 'count (非空计数)' },
-  { value: 'nunique', label: 'nunique (去重计数)' },
+  { value: 'join', label: '合并文字（自动去重）' },
+  { value: 'sum', label: '金额 / 数字相加' },
+  { value: 'sum_refunded', label: '仅相加“退款成功”的金额' },
+  { value: 'first', label: '只取第一条内容' },
+  { value: 'last', label: '只取最后一条内容' },
+  { value: 'min', label: '取最早 / 最小值' },
+  { value: 'max', label: '取最晚 / 最大值' },
+  { value: 'count', label: '统计有几条记录' },
+  { value: 'nunique', label: '统计有几种不同内容' },
 ];
 
 export function ColumnConfigurator({
   config,
+  showTableC = false,
   onChange,
   onOpenJson,
 }: ColumnConfiguratorProps) {
   const [activeTab, setActiveTab] = useState<TableRoleName>(TABLE_A);
-  const cols = config.tables[activeTab].columns;
+  const currentTab = !showTableC && activeTab === TABLE_C ? TABLE_A : activeTab;
+  const cols = config.tables[currentTab].columns;
+
+  const tabs: Array<{ key: TableRoleName; label: string }> = [
+    { key: TABLE_A, label: config.tableLabels.A || '表 A（左侧主表）' },
+    { key: TABLE_B, label: config.tableLabels.B || '表 B（右侧关联表）' },
+    ...(showTableC ? [{ key: TABLE_C, label: config.tableLabels.C || '表 C（比对表）' }] : []),
+  ];
 
   const updateCols = (updater: (list: TableColumnSpec[]) => TableColumnSpec[]) => {
     const next = structuredClone(config);
-    next.tables[activeTab].columns = updater(next.tables[activeTab].columns);
+    next.tables[currentTab].columns = updater(next.tables[currentTab].columns);
     onChange(next);
   };
 
@@ -66,32 +69,32 @@ export function ColumnConfigurator({
     <div className="card">
       <div className="card-header">
         <div>
-          <h2 className="card-title">可视化列配置器（勾选保留、改名、排序、聚合规则）</h2>
+          <h2 className="card-title">选择要保留的列、修改导出列名、调整前后顺序</h2>
           <div className="card-sub">
-            即使隐藏「售后状态」等列，系统仍会独立计算售后元数据，确保退回异常判定 100% 准确
+            勾选需要的列即可（未勾选的列不会出现在导出表中）；如果同一个单号有多条记录，可设置如何合并显示
           </div>
         </div>
         <div className="btn-group">
           <button className="btn btn-sm" onClick={() => toggleAll(true)}>
-            全选当前表
+            全选本表
           </button>
           <button className="btn btn-sm" onClick={() => toggleAll(false)}>
             全不选
           </button>
           <button className="btn btn-sm" onClick={onOpenJson}>
-            方案 / JSON 兼容
+            保存 / 导入方案
           </button>
         </div>
       </div>
 
       <div className="tabs" role="tablist">
-        {TAB_LABELS.map((tab) => {
+        {tabs.map((tab) => {
           const tableCols = config.tables[tab.key].columns;
           const kept = tableCols.filter((c) => c.keep).length;
           return (
             <button
               key={tab.key}
-              className={`tab-btn${activeTab === tab.key ? ' active' : ''}`}
+              className={`tab-btn${currentTab === tab.key ? ' active' : ''}`}
               onClick={() => setActiveTab(tab.key)}
             >
               {tab.label} ({kept}/{tableCols.length})
@@ -102,7 +105,7 @@ export function ColumnConfigurator({
 
       {cols.length === 0 ? (
         <div className="alert alert-info">
-          <span>请先在步骤 1 上传对应 Excel 文件，系统会自动扫描全部表头、非空率与样例值。</span>
+          <span>该表格尚未上传文件，请先返回第 1 步上传对应的 Excel 文件。</span>
         </div>
       ) : (
         <>
@@ -112,12 +115,12 @@ export function ColumnConfigurator({
               <thead>
                 <tr>
                   <th style={{ width: 60 }}>保留</th>
-                  <th>原始列名</th>
-                  <th>输出别名（留空沿用原名）</th>
-                  <th>主表聚合方式</th>
-                  <th>非空率</th>
-                  <th>样本值</th>
-                  <th style={{ width: 96 }}>列顺序</th>
+                  <th>原表列名</th>
+                  <th>导出列名（留空按原名）</th>
+                  <th>同单号多条时怎么处理</th>
+                  <th>填写完整度</th>
+                  <th>参考样例（仅内存预览）</th>
+                  <th style={{ width: 96 }}>前后顺序</th>
                 </tr>
               </thead>
               <tbody>
@@ -173,7 +176,16 @@ export function ColumnConfigurator({
                       </select>
                     </td>
                     <td className="mono">{col.non_empty_rate ?? '—'}</td>
-                    <td className="mono" style={{ color: 'var(--text-muted)', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <td
+                      className="mono"
+                      style={{
+                        color: 'var(--text-muted)',
+                        maxWidth: 200,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
                       {col.sample || '—'}
                     </td>
                     <td>
@@ -202,7 +214,7 @@ export function ColumnConfigurator({
             </table>
           </div>
 
-          {/* Mobile Stacked Cards */}
+          {/* Mobile Cards */}
           <div className="mobile-cards">
             {cols.map((col, idx) => (
               <div key={col.name} className="mobile-card-item">
@@ -222,7 +234,7 @@ export function ColumnConfigurator({
                     />
                     {col.name}
                   </label>
-                  <span className="badge badge-neutral mono">非空 {col.non_empty_rate ?? '—'}</span>
+                  <span className="badge badge-neutral mono">完整度 {col.non_empty_rate ?? '—'}</span>
                 </div>
                 {col.sample && (
                   <div className="card-sub mono" style={{ wordBreak: 'break-all' }}>
@@ -232,7 +244,7 @@ export function ColumnConfigurator({
                 <div className="form-grid" style={{ gap: 8 }}>
                   <input
                     className="input"
-                    placeholder={`别名（默认：${col.name}）`}
+                    placeholder={`导出列名（默认：${col.name}）`}
                     value={col.alias}
                     onChange={(e) =>
                       updateCols((list) =>

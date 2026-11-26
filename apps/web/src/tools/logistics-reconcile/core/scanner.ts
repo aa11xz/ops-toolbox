@@ -9,14 +9,6 @@ import {
   type TableRoleName,
 } from '../schema';
 
-export interface UploadedFileInput {
-  id: string;
-  name: string;
-  buffer: ArrayBuffer;
-  roleOverride?: TableRoleName;
-  shopOverride?: string;
-}
-
 export interface DetectedFileInfo {
   id: string;
   name: string;
@@ -24,6 +16,11 @@ export interface DetectedFileInfo {
   shop: string;
   rowCount: number;
   headers: string[];
+}
+
+export interface SimilarGroupSuggestion {
+  shortName: string;
+  longName: string;
 }
 
 export interface TotalSheetCandidate {
@@ -56,14 +53,14 @@ export function matchTableName(
   tables: LogisticsConfig['tables'],
 ): TableRoleName | null {
   const stem = filename.replace(/\.[^.]+$/, '');
-  const ordered = (Object.entries(tables) as Array<[TableRoleName, LogisticsConfig['tables'][TableRoleName]]>).sort(
-    (a, b) => {
-      const exA = a[1].exclude_keyword ? 1 : 0;
-      const exB = b[1].exclude_keyword ? 1 : 0;
-      if (exA !== exB) return exA - exB;
-      return (b[1].file_keyword?.length ?? 0) - (a[1].file_keyword?.length ?? 0);
-    },
-  );
+  const ordered = (
+    Object.entries(tables) as Array<[TableRoleName, LogisticsConfig['tables'][TableRoleName]]>
+  ).sort((a, b) => {
+    const exA = a[1].exclude_keyword ? 1 : 0;
+    const exB = b[1].exclude_keyword ? 1 : 0;
+    if (exA !== exB) return exA - exB;
+    return (b[1].file_keyword?.length ?? 0) - (a[1].file_keyword?.length ?? 0);
+  });
 
   for (const [tname, rule] of ordered) {
     const kw = rule.file_keyword;
@@ -85,7 +82,30 @@ export function detectShop(filename: string, shopAliases: Record<string, string[
   const cleaned = stem
     .replace(/(包裹中心导出|包裹中心|包裹|售后单|售后|退回|xlsx|xls|[0-9\-_\s()（）])+/gi, '')
     .trim();
-  return cleaned || '默认店铺';
+  return cleaned || '默认分组';
+}
+
+/**
+ * Purely generic prefix/substring detector to suggest merging accidental filename
+ * truncations (e.g. a shorter stem that is a prefix of another group name).
+ */
+export function detectSimilarGroups(groups: string[]): SimilarGroupSuggestion[] {
+  const uniq = Array.from(new Set(groups.map((g) => g.trim()).filter(Boolean))).sort(
+    (a, b) => a.length - b.length,
+  );
+  const suggestions: SimilarGroupSuggestion[] = [];
+  for (let i = 0; i < uniq.length; i++) {
+    const shortName = uniq[i];
+    if (shortName.length < 2 || shortName === '默认分组') continue;
+    for (let j = i + 1; j < uniq.length; j++) {
+      const longName = uniq[j];
+      if (longName.startsWith(shortName)) {
+        suggestions.push({ shortName, longName });
+        break;
+      }
+    }
+  }
+  return suggestions;
 }
 
 export function gridToRecords(grid: string[][], sourceFilename: string): {
@@ -185,10 +205,12 @@ export function scanTablesIntoConfig(
     const allRows = rowsByTable[tname];
     const realCols = colsOrderByTable[tname];
     const oldCols = next.tables[tname].columns;
-    if (realCols.length === 0) continue;
 
-    const oldMap = new Map<string, TableColumnSpec>();
-    for (const oc of oldCols) oldMap.set(oc.name, oc);
+    // If all files for this table were removed, clear its scanned columns cleanly
+    if (realCols.length === 0) {
+      next.tables[tname].columns = [];
+      continue;
+    }
 
     const nRows = allRows.length;
     const metaMap = new Map<
@@ -218,17 +240,20 @@ export function scanTablesIntoConfig(
 
     const merged: TableColumnSpec[] = [];
     const seen = new Set<string>();
+    const realSet = new Set(realCols);
+
     for (const oc of oldCols) {
+      if (!realSet.has(oc.name)) continue;
       seen.add(oc.name);
-      const m = metaMap.get(oc.name);
+      const m = metaMap.get(oc.name)!;
       merged.push({
         name: oc.name,
         keep: oc.keep,
         alias: oc.alias,
         agg: oc.agg || inferDefaultAgg(tname, oc.name),
-        non_empty_rate: m ? m.nonEmptyRate : '0.0%（本次表未出现）',
-        nunique: m ? m.nunique : 0,
-        sample: m ? m.sample : oc.sample ?? '',
+        non_empty_rate: m.nonEmptyRate,
+        nunique: m.nunique,
+        sample: m.sample,
       });
     }
 

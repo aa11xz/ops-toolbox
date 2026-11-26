@@ -2,6 +2,7 @@ import { cleanStr } from '../../platform/excel/excelIo';
 
 export type TableRoleName = '包裹中心导出' | '售后单' | '退回表';
 export type JoinType = 'outer' | 'left' | 'right' | 'inner';
+export type GroupMode = 'single' | 'by_group';
 export type AggType =
   | 'join'
   | 'sum'
@@ -55,8 +56,16 @@ export interface MergeRuleConfig {
   };
 }
 
+export interface TableDisplayLabels {
+  A: string;
+  B: string;
+  C: string;
+}
+
 export interface LogisticsConfig {
   schemaVersion: 2;
+  groupMode: GroupMode;
+  tableLabels: TableDisplayLabels;
   shop_aliases: Record<string, string[]>;
   merge: MergeRuleConfig;
   tables: Record<TableRoleName, TableRuleConfig>;
@@ -68,18 +77,21 @@ export const TABLE_C: TableRoleName = '退回表';
 
 export const NULL_PLACEHOLDERS_DEFAULT = ['', '-', 'nan', 'None', 'null', 'NULL'];
 
-export const DEFAULT_SHOP_ALIASES: Record<string, string[]> = {
-  示范店A: ['示范店A', '示范A'],
-  示范店B: ['示范店B', '示范B'],
+export const DEFAULT_TABLE_LABELS: TableDisplayLabels = {
+  A: '表 A（左侧主表）',
+  B: '表 B（右侧关联表）',
+  C: '表 C（第3方核对表）',
 };
 
 export function createDefaultLogisticsConfig(): LogisticsConfig {
   return {
     schemaVersion: 2,
-    shop_aliases: structuredClone(DEFAULT_SHOP_ALIASES),
+    groupMode: 'by_group',
+    tableLabels: { ...DEFAULT_TABLE_LABELS },
+    shop_aliases: {},
     merge: {
       join_type: 'outer',
-      unified_key_name: '订单号',
+      unified_key_name: '对齐单号',
       left_table: TABLE_A,
       left_key: '订单编号',
       left_split_delim: ',',
@@ -103,25 +115,43 @@ export function createDefaultLogisticsConfig(): LogisticsConfig {
     },
     tables: {
       包裹中心导出: {
-        role: 'A表（左表，参与 2合1 合并）',
+        role: '表 A（左侧主表）',
         file_keyword: '包裹',
         exclude_keyword: '退回',
         columns: [],
       },
       售后单: {
-        role: 'B表（右表，参与 2合1 合并）',
+        role: '表 B（右侧关联表）',
         file_keyword: '售后',
         exclude_keyword: '',
         columns: [],
       },
       退回表: {
-        role: 'C表（与 2合1 结果做比对的退回表）',
+        role: '表 C（第 3 张比对表）',
         file_keyword: '退回',
         exclude_keyword: '',
         columns: [],
       },
     },
   };
+}
+
+/**
+ * Strip all real data samples, non-empty stats, and shop aliases before saving
+ * rules to browser localStorage so no business data is ever retained locally.
+ */
+export function sanitizeConfigForStorage(config: LogisticsConfig): LogisticsConfig {
+  const clean = structuredClone(config);
+  clean.shop_aliases = {};
+  for (const tname of [TABLE_A, TABLE_B, TABLE_C] as const) {
+    clean.tables[tname].columns = clean.tables[tname].columns.map((c) => ({
+      name: c.name,
+      keep: c.keep,
+      alias: c.alias,
+      agg: c.agg,
+    }));
+  }
+  return clean;
 }
 
 const VALID_AGGS = new Set<AggType>([
@@ -141,9 +171,6 @@ function normalizeAgg(val: unknown): AggType {
   return VALID_AGGS.has(s) ? s : 'join';
 }
 
-/**
- * Migrate both v1 Python merge_config.json (without schemaVersion) and v2 configs.
- */
 export function migrateLogisticsConfig(raw: unknown): LogisticsConfig {
   const base = createDefaultLogisticsConfig();
   if (!raw || typeof raw !== 'object') return base;
@@ -154,6 +181,17 @@ export function migrateLogisticsConfig(raw: unknown): LogisticsConfig {
       ? (obj.data as Record<string, unknown>)
       : obj;
 
+  if (payload.groupMode === 'single' || payload.groupMode === 'by_group') {
+    base.groupMode = payload.groupMode;
+  }
+
+  if (payload.tableLabels && typeof payload.tableLabels === 'object') {
+    const tl = payload.tableLabels as Record<string, unknown>;
+    if (cleanStr(tl.A)) base.tableLabels.A = cleanStr(tl.A);
+    if (cleanStr(tl.B)) base.tableLabels.B = cleanStr(tl.B);
+    if (cleanStr(tl.C)) base.tableLabels.C = cleanStr(tl.C);
+  }
+
   if (payload.shop_aliases && typeof payload.shop_aliases === 'object') {
     const aliases: Record<string, string[]> = {};
     for (const [k, v] of Object.entries(payload.shop_aliases as Record<string, unknown>)) {
@@ -161,9 +199,7 @@ export function migrateLogisticsConfig(raw: unknown): LogisticsConfig {
         aliases[k] = v.map((item) => cleanStr(item)).filter(Boolean);
       }
     }
-    if (Object.keys(aliases).length > 0) {
-      base.shop_aliases = aliases;
-    }
+    base.shop_aliases = aliases;
   }
 
   if (payload.merge && typeof payload.merge === 'object') {
@@ -252,5 +288,5 @@ export function migrateLogisticsConfig(raw: unknown): LogisticsConfig {
 }
 
 export function exportCompatibleMergeJson(config: LogisticsConfig): string {
-  return JSON.stringify(config, null, 2);
+  return JSON.stringify(sanitizeConfigForStorage(config), null, 2);
 }

@@ -278,11 +278,11 @@ export function Mode2Panel() {
               </div>
               <div className="btn-group btn-group-mobile-full">
                 <button className="btn btn-sm" onClick={downloadReportJson}>
-                  导出审计报告 JSON
+                  导出核验摘要 JSON
                 </button>
                 <button className="btn btn-sm btn-success" onClick={downloadExcel}>
                   <Download size={14} />
-                  导出 4-Sheet Excel
+                  导出 4 个工作表 Excel
                 </button>
               </div>
             </div>

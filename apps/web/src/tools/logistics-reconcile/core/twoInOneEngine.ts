@@ -2,16 +2,20 @@ import {
   cleanStr,
   joinUnique,
   parseMoney,
+  type BoundaryColSpec,
   type CellValue,
+  type GroupBannerSpec,
   type StyledSheetSpec,
 } from '../../../platform/excel/excelIo';
 import {
+  DEFAULT_TABLE_LABELS,
   TABLE_A,
   TABLE_C,
   type AggType,
   type JoinType,
   type LogisticsConfig,
   type TableColumnSpec,
+  type TableDisplayLabels,
   type TableRoleName,
 } from '../schema';
 
@@ -19,7 +23,7 @@ export const INTERNAL_KEY = '__merge_key__';
 export const SHEET_SUMMARY = '汇总概览';
 export const SHEET_ANOMALY = '退回异常清单';
 export const SHEET_RETURN = '退回比对结果';
-export const SHEET_MASTER = '2合1_主表(一主键一行)';
+export const SHEET_MASTER = '2合1_主表(一单一行)';
 export const SHEET_DETAIL = '2合1_明细表';
 
 export interface PreparedRow {
@@ -57,17 +61,29 @@ export interface AsMetaEntry {
   refundedGoodsAmt: number;
 }
 
+export interface TableColumnZones {
+  sysCount: number;
+  aCount: number;
+  bCount: number;
+  cCount?: number;
+}
+
 export interface ShopTwoInOneResult {
   shop: string;
+  hasTableC: boolean;
   masterHeaders: string[];
   masterRows: CellValue[][];
+  masterZones: TableColumnZones;
   detailHeaders: string[];
   detailRows: CellValue[][];
+  detailZones: TableColumnZones;
   returnHeaders: string[];
   returnRows: CellValue[][];
+  returnZones: TableColumnZones;
   anomalyHeaders: string[];
   anomalyRows: CellValue[][];
   summaryRows: CellValue[][];
+  mergeOnlySummaryRows: CellValue[][];
   stats: {
     masterTotalKeys: number;
     bothMatched: number;
@@ -147,17 +163,16 @@ export function prepareDynamicTable(
 
   const keys = normalizeKeySpec(keySpec);
   if (keys.length === 0) {
-    throw new Error(`[${tableName}] 未配置合并主键！`);
+    throw new Error(`[${tableName}] 未配置对齐列！`);
   }
   for (const k of keys) {
     if (!rawColumns.includes(k)) {
       throw new Error(
-        `[${tableName}] 配置的主键列 '${k}' 在原始 Excel 中不存在！可用列: ${rawColumns.slice(0, 15).join(', ')}`,
+        `[${tableName}] 所选对齐列 '${k}' 在表格中不存在！可用列: ${rawColumns.slice(0, 15).join(', ')}`,
       );
     }
   }
 
-  // 1. Dedup by dedupBy columns, joining differing non-key column values
   let workingRows: Record<string, string>[] = rawRows.map((r) => ({ ...r }));
   const validDedup = dedupBy.filter((c) => rawColumns.includes(c));
   if (validDedup.length > 0) {
@@ -194,7 +209,6 @@ export function prepareDynamicTable(
   stats.after_dedup_rows = workingRows.length;
   stats.dedup_merged_rows = stats.raw_rows - stats.after_dedup_rows;
 
-  // 2. Build & optionally explode __merge_key__
   let exploded: PreparedRow[] = [];
   if (keys.length === 1) {
     const kcol = keys[0];
@@ -243,7 +257,6 @@ export function prepareDynamicTable(
     }
   }
 
-  // Drop duplicates on (INTERNAL_KEY, 运单号) for A and C tables on valid keys
   if (rawColumns.includes('运单号') && (tableName === TABLE_A || tableName === TABLE_C)) {
     const seenPair = new Set<string>();
     const nextRows: PreparedRow[] = [];
@@ -298,6 +311,12 @@ export function getKeptColumnSpecs(
       out: cleanStr(item.alias) || cname,
       agg: item.agg || 'join',
     });
+  }
+  // Fallback: if user hasn't scanned/configured columns yet, keep all available columns
+  if (colsConfig.length === 0) {
+    for (const cname of availableCols) {
+      specs.push({ name: cname, out: cname, agg: 'join' });
+    }
   }
   return specs;
 }
@@ -361,7 +380,6 @@ function aggregateTableByKey(
   const byKey = new Map<string, Record<string, string | number>>();
   if (valid.length === 0) return { byKey, headers, intCols, floatCols };
 
-  // Sort stably by 售后申请时间 or 发货时间
   const timeCol =
     '售后申请时间' in valid[0] ? '售后申请时间' : '发货时间' in valid[0] ? '发货时间' : null;
   const sorted = [...valid];
@@ -500,8 +518,12 @@ export function runTwoInOneForShop(
   const leftName = m.left_table;
   const rightName = m.right_table;
   const compareName = m.compare_table;
-  const unifiedKeyCol = cleanStr(m.unified_key_name) || '合并主键';
+  const labels = config.tableLabels ?? DEFAULT_TABLE_LABELS;
+  const leftShort = labels.A || '表A';
+  const rightShort = labels.B || '表B';
+  const unifiedKeyCol = cleanStr(m.unified_key_name) || '对齐单号';
   const joinType: JoinType = m.join_type;
+  const hasTableC = retRaw.length > 0;
 
   const leftPrep = prepareDynamicTable(
     leftRaw,
@@ -521,19 +543,36 @@ export function runTwoInOneForShop(
     m.right_dedup_by,
     nullValues,
   );
-  const retPrep = prepareDynamicTable(
-    retRaw,
-    retCols,
-    compareName,
-    m.compare_key,
-    m.compare_split_delim,
-    m.compare_dedup_by,
-    nullValues,
-  );
+  const retPrep = hasTableC
+    ? prepareDynamicTable(
+        retRaw,
+        retCols,
+        compareName,
+        m.compare_key,
+        m.compare_split_delim,
+        m.compare_dedup_by,
+        nullValues,
+      )
+    : {
+        rows: [] as PreparedRow[],
+        columns: [] as string[],
+        stats: {
+          raw_rows: 0,
+          after_dedup_rows: 0,
+          dedup_merged_rows: 0,
+          combined_rows: 0,
+          after_explode_rows: 0,
+          valid_key_rows: 0,
+          null_key_rows: 0,
+          unique_valid_keys: 0,
+        },
+      };
 
   const leftSpecsRaw = getKeptColumnSpecs(config.tables[leftName].columns, leftPrep.columns);
   const rightSpecsRaw = getKeptColumnSpecs(config.tables[rightName].columns, rightPrep.columns);
-  const retSpecsRaw = getKeptColumnSpecs(config.tables[compareName].columns, retPrep.columns);
+  const retSpecsRaw = hasTableC
+    ? getKeptColumnSpecs(config.tables[compareName].columns, retPrep.columns)
+    : [];
 
   const retKeySet = new Set<string>();
   for (const r of retPrep.rows) {
@@ -543,35 +582,35 @@ export function runTwoInOneForShop(
   const masterSysCols = new Set([
     unifiedKeyCol,
     INTERNAL_KEY,
-    '店铺',
-    '2合1匹配状态',
-    '是否在退回表',
-    `${leftName}_记录数`,
-    `${rightName}_记录数`,
+    '分组/店铺',
+    '匹配状态',
+    '是否在比对表',
+    `表A_记录数`,
+    `表B_记录数`,
   ]);
   const detailSysCols = new Set([
     unifiedKeyCol,
     INTERNAL_KEY,
-    '店铺',
-    '2合1匹配状态',
-    '是否在退回表',
+    '分组/店铺',
+    '匹配状态',
+    '是否在比对表',
     '是否多对多展开',
-    '是否合单(A表)',
-    '合单键数(A表)',
+    '是否合单(表A)',
+    '合单键数(表A)',
   ]);
   const reserved = new Set([...masterSysCols, ...detailSysCols]);
 
   const [leftSpecs, rightSpecs] = resolveColumnCollisions(
     leftSpecsRaw,
     rightSpecsRaw,
-    leftName,
-    rightName,
+    '表A',
+    '表B',
     reserved,
   );
 
   // 1. Master (1 key = 1 row)
-  const leftCountCol = `${leftName}_记录数`;
-  const rightCountCol = `${rightName}_记录数`;
+  const leftCountCol = `表A_记录数`;
+  const rightCountCol = `表B_记录数`;
   const leftAgg = aggregateTableByKey(leftPrep.rows, leftSpecs, leftCountCol);
   const rightAgg = aggregateTableByKey(rightPrep.rows, rightSpecs, rightCountCol);
 
@@ -589,14 +628,24 @@ export function runTwoInOneForShop(
     }
   }
 
+  const labelOnlyA = `仅${leftShort}`;
+  const labelOnlyB = `仅${rightShort}`;
   const statusRank: Record<string, number> = {
     两表均命中: 0,
-    [`仅${leftName}`]: 1,
-    [`仅${rightName}`]: 2,
+    [labelOnlyA]: 1,
+    [labelOnlyB]: 2,
   };
 
-  const masterFront = [unifiedKeyCol, '店铺', '2合1匹配状态', '是否在退回表'];
+  const masterFront = hasTableC
+    ? [unifiedKeyCol, '分组/店铺', '匹配状态', '是否在比对表']
+    : [unifiedKeyCol, '分组/店铺', '匹配状态'];
   const masterHeaders = [...masterFront, ...leftAgg.headers, ...rightAgg.headers];
+  const masterZones: TableColumnZones = {
+    sysCount: masterFront.length,
+    aCount: leftAgg.headers.length,
+    bCount: rightAgg.headers.length,
+  };
+
   const intCols = new Set([...leftAgg.intCols, ...rightAgg.intCols]);
   const floatCols = new Set([...leftAgg.floatCols, ...rightAgg.floatCols]);
 
@@ -617,8 +666,7 @@ export function runTwoInOneForShop(
   for (const key of allKeys) {
     const lRec = leftAgg.byKey.get(key);
     const rRec = rightAgg.byKey.get(key);
-    const status =
-      lRec && rRec ? '两表均命中' : lRec ? `仅${leftName}` : `仅${rightName}`;
+    const status = lRec && rRec ? '两表均命中' : lRec ? labelOnlyA : labelOnlyB;
     if (lRec && rRec) bothMatched++;
     else if (lRec) onlyLeft++;
     else onlyRight++;
@@ -626,9 +674,9 @@ export function runTwoInOneForShop(
     const inRet = retKeySet.has(key) ? '是' : '否';
     const record: Record<string, CellValue> = {
       [unifiedKeyCol]: key,
-      店铺: shop,
-      '2合1匹配状态': status,
-      是否在退回表: inRet,
+      '分组/店铺': shop,
+      匹配状态: status,
+      ...(hasTableC ? { 是否在比对表: inRet } : {}),
     };
     for (const h of leftAgg.headers) {
       const val = lRec ? lRec[h] : intCols.has(h) ? 0 : floatCols.has(h) ? 0 : '';
@@ -648,7 +696,7 @@ export function runTwoInOneForShop(
     const ra = statusRank[a.status] ?? 9;
     const rb = statusRank[b.status] ?? 9;
     if (ra !== rb) return ra - rb;
-    if (a.inRet !== b.inRet) return a.inRet === '是' ? -1 : 1;
+    if (hasTableC && a.inRet !== b.inRet) return a.inRet === '是' ? -1 : 1;
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   });
 
@@ -689,17 +737,25 @@ export function runTwoInOneForShop(
     if (lArr.length > 1 && rArr && rArr.length > 1) m2mKeys.add(k);
   }
 
-  const detailHeaders = [
+  const detailFront = [
     unifiedKeyCol,
-    '店铺',
-    '2合1匹配状态',
-    '是否在退回表',
+    '分组/店铺',
+    '匹配状态',
+    ...(hasTableC ? ['是否在比对表'] : []),
     '是否多对多展开',
-    '是否合单(A表)',
-    '合单键数(A表)',
+    '是否合单(表A)',
+    '合单键数(表A)',
+  ];
+  const detailHeaders = [
+    ...detailFront,
     ...leftSpecs.map((s) => s.final),
     ...rightSpecs.map((s) => s.final),
   ];
+  const detailZones: TableColumnZones = {
+    sysCount: detailFront.length,
+    aCount: leftSpecs.length,
+    bCount: rightSpecs.length,
+  };
 
   interface DetailItem {
     rank: number;
@@ -724,7 +780,7 @@ export function runTwoInOneForShop(
       key,
       shop,
       status,
-      inRet,
+      ...(hasTableC ? [inRet] : []),
       m2m,
       isComb,
       splitCnt,
@@ -745,49 +801,49 @@ export function runTwoInOneForShop(
       }
     } else if (lArr.length > 0) {
       for (const lr of lArr) {
-        pushDetail(key, `仅${leftName}`, 1, lr, null);
+        pushDetail(key, labelOnlyA, 1, lr, null);
       }
     } else if (rArr.length > 0) {
       for (const rr of rArr) {
-        pushDetail(key, `仅${rightName}`, 2, null, rr);
+        pushDetail(key, labelOnlyB, 2, null, rr);
       }
     }
   }
 
   if (joinType === 'outer' || joinType === 'left') {
     for (const lr of leftNull) {
-      pushDetail('', `仅${leftName}(空主键)`, 3, lr, null);
+      pushDetail('', `${labelOnlyA}(空单号)`, 3, lr, null);
     }
   }
   if (joinType === 'outer' || joinType === 'right') {
     for (const rr of rightNull) {
-      pushDetail('', `仅${rightName}(空主键)`, 4, null, rr);
+      pushDetail('', `${labelOnlyB}(空单号)`, 4, null, rr);
     }
   }
 
   detailItems.sort((a, b) => {
     if (a.rank !== b.rank) return a.rank - b.rank;
-    if (a.inRet !== b.inRet) return a.inRet === '是' ? -1 : 1;
+    if (hasTableC && a.inRet !== b.inRet) return a.inRet === '是' ? -1 : 1;
     return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
   });
   const detailRows = detailItems.map((d) => d.row);
 
-  // 3. Reconcile returns
+  // 3. Reconcile Table C (only when Table C exists)
   const asMetaMap = computeInternalAsMeta(rightPrep.rows);
   const validRet = retPrep.rows.filter((r) => r.__valid_key__);
 
   const retColSpecs: Array<{ name: string; outName: string }> = [];
   const usedRetNames = new Set<string>([
     unifiedKeyCol,
-    '店铺',
+    '分组/店铺',
     '比对结论',
-    '2合1匹配状态',
-    '退回_是否合单',
-    '退回_合单键数',
+    '匹配状态',
+    '比对表_是否合单',
+    '比对表_合单键数',
   ]);
   for (const s of retSpecsRaw) {
     if (retCols.includes(s.name)) {
-      const outName = s.out.startsWith('退回_') ? s.out : `退回_${s.out}`;
+      const outName = s.out.startsWith('比对表_') ? s.out : `比对表_${s.out}`;
       if (!usedRetNames.has(outName) && outName !== unifiedKeyCol) {
         usedRetNames.add(outName);
         retColSpecs.push({ name: s.name, outName });
@@ -795,21 +851,36 @@ export function runTwoInOneForShop(
     }
   }
 
-  const masterExtraCols = masterHeaders.filter(
-    (h) => !usedRetNames.has(h) && h !== '是否在退回表',
+  const masterLeftSet = new Set(leftAgg.headers);
+  const masterRightSet = new Set(rightAgg.headers);
+  const masterExtraLeft = masterHeaders.filter(
+    (h) => !usedRetNames.has(h) && h !== '是否在比对表' && masterLeftSet.has(h),
   );
-  const returnHeaders = [
-    unifiedKeyCol,
-    '店铺',
-    '比对结论',
-    '2合1匹配状态',
-    '退回_是否合单',
-    '退回_合单键数',
-    ...retColSpecs.map((c) => c.outName),
-    ...masterExtraCols,
-  ];
+  const masterExtraRight = masterHeaders.filter(
+    (h) => !usedRetNames.has(h) && h !== '是否在比对表' && masterRightSet.has(h),
+  );
 
-  // Check whether any order sharing the same waybill in return table has after-sales records
+  const returnFront = [
+    unifiedKeyCol,
+    '分组/店铺',
+    '比对结论',
+    '匹配状态',
+    '比对表_是否合单',
+    '比对表_合单键数',
+  ];
+  const returnHeaders = [
+    ...returnFront,
+    ...retColSpecs.map((c) => c.outName),
+    ...masterExtraLeft,
+    ...masterExtraRight,
+  ];
+  const returnZones: TableColumnZones = {
+    sysCount: returnFront.length,
+    cCount: retColSpecs.length,
+    aCount: masterExtraLeft.length,
+    bCount: masterExtraRight.length,
+  };
+
   const wbHasAs = new Map<string, boolean>();
   for (const r of validRet) {
     const wb = cleanStr(r['运单号']);
@@ -819,7 +890,7 @@ export function runTwoInOneForShop(
   }
 
   const priorityMap: Record<string, number> = {
-    '异常：退回表独有（2合1表无记录）': 0,
+    '异常：比对表独有（合并表无记录）': 0,
     '异常：已退回但无售后（合单部分漏售后）': 1,
     '异常：已退回但无售后记录': 2,
     '关注：已退回但售后已关闭/拒绝': 3,
@@ -849,7 +920,7 @@ export function runTwoInOneForShop(
 
     let conclusion = '';
     if (!masterRec) {
-      conclusion = '异常：退回表独有（2合1表无记录）';
+      conclusion = '异常：比对表独有（合并表无记录）';
     } else if (!meta || meta.asCnt === 0) {
       if (r.__is_combined__ === '是' && wb && wbHasAs.get(wb)) {
         conclusion = '异常：已退回但无售后（合单部分漏售后）';
@@ -876,11 +947,12 @@ export function runTwoInOneForShop(
       key,
       shop,
       conclusion,
-      masterRec ? masterRec['2合1匹配状态'] : '',
+      masterRec ? masterRec['匹配状态'] : '',
       r.__is_combined__,
       r.__key_split_cnt__,
       ...retColSpecs.map((c) => cleanStr(r[c.name])),
-      ...masterExtraCols.map((h) => (masterRec ? masterRec[h] ?? '' : '')),
+      ...masterExtraLeft.map((h) => (masterRec ? masterRec[h] ?? '' : '')),
+      ...masterExtraRight.map((h) => (masterRec ? masterRec[h] ?? '' : '')),
     ];
     returnItems.push({
       prio: priorityMap[conclusion] ?? 9,
@@ -901,95 +973,107 @@ export function runTwoInOneForShop(
     .filter((i) => !i.conclusion.startsWith('正常：'))
     .map((i) => i.row);
 
-  // Reverse anomaly: A table 包裹状态 contains 已退回 but not in return table
   let reverseCount = 0;
-  const reverseSeen = new Set<string>();
-  for (const lr of leftPrep.rows) {
-    if (!lr.__valid_key__) continue;
-    const statusText = cleanStr(lr['包裹状态']);
-    if (!statusText.includes('已退回')) continue;
-    if (retKeySet.has(lr.__merge_key__) || reverseSeen.has(lr.__merge_key__)) continue;
-    reverseSeen.add(lr.__merge_key__);
-    const mRec = masterByKey.get(lr.__merge_key__);
-    if (!mRec) continue;
-    reverseCount++;
-    const revRow: CellValue[] = [
-      lr.__merge_key__,
-      shop,
-      '反向差异：A表包裹状态已退回，但不在退回表',
-      mRec['2合1匹配状态'] ?? '',
-      '',
-      '',
-      ...retColSpecs.map(() => ''),
-      ...masterExtraCols.map((h) => mRec[h] ?? ''),
-    ];
-    anomalyRows.push(revRow);
+  if (hasTableC) {
+    const reverseSeen = new Set<string>();
+    for (const lr of leftPrep.rows) {
+      if (!lr.__valid_key__) continue;
+      const statusText = cleanStr(lr['包裹状态']);
+      if (!statusText.includes('已退回')) continue;
+      if (retKeySet.has(lr.__merge_key__) || reverseSeen.has(lr.__merge_key__)) continue;
+      reverseSeen.add(lr.__merge_key__);
+      const mRec = masterByKey.get(lr.__merge_key__);
+      if (!mRec) continue;
+      reverseCount++;
+      const revRow: CellValue[] = [
+        lr.__merge_key__,
+        shop,
+        '反向差异：表A状态已退回，但不在比对表',
+        mRec['匹配状态'] ?? '',
+        '',
+        '',
+        ...retColSpecs.map(() => ''),
+        ...masterExtraLeft.map((h) => mRec[h] ?? ''),
+        ...masterExtraRight.map((h) => mRec[h] ?? ''),
+      ];
+      anomalyRows.push(revRow);
+    }
   }
 
   const nowStr = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  const summaryRows: CellValue[][] = [
-    ['基础信息', '店铺名称', shop, ''],
+  const mergeRangeDesc: Record<JoinType, string> = {
+    outer: '保留两张表全部数据',
+    left: `以${leftShort}为准`,
+    right: `以${rightShort}为准`,
+    inner: '仅保留两表均命中',
+  };
+
+  const mergeOnlySummaryRows: CellValue[][] = [
+    ['基础信息', '分组/店铺', shop, ''],
     ['基础信息', '生成时间', nowStr, ''],
-    ['合并配置', '合并方式 (JOIN)', `${joinType.toUpperCase()} JOIN`, `统一主键列：${unifiedKeyCol}`],
+    ['合并配置', '合并范围', mergeRangeDesc[joinType], `统一对齐列：${unifiedKeyCol}`],
     [
       '合并配置',
-      `A表（${leftName}）主键 / 保留列`,
+      `${leftShort} 对齐列 / 保留列`,
       `${normalizeKeySpec(m.left_key).join('+')} / 保留 ${leftSpecs.length} 列`,
-      `原始 ${leftPrep.stats.raw_rows} 行 -> 去重 ${leftPrep.stats.after_dedup_rows} 行 -> 拆单 ${leftPrep.stats.after_explode_rows} 行（有效主键 ${leftPrep.stats.unique_valid_keys} 个，空主键 ${leftPrep.stats.null_key_rows} 行）`,
+      `原始 ${leftPrep.stats.raw_rows} 行 -> 拆单 ${leftPrep.stats.after_explode_rows} 行（有效单号 ${leftPrep.stats.unique_valid_keys} 个）`,
     ],
     [
       '合并配置',
-      `B表（${rightName}）主键 / 保留列`,
+      `${rightShort} 对齐列 / 保留列`,
       `${normalizeKeySpec(m.right_key).join('+')} / 保留 ${rightSpecs.length} 列`,
-      `原始 ${rightPrep.stats.raw_rows} 行 -> 拆单 ${rightPrep.stats.after_explode_rows} 行（有效主键 ${rightPrep.stats.unique_valid_keys} 个）`,
+      `原始 ${rightPrep.stats.raw_rows} 行 -> 拆单 ${rightPrep.stats.after_explode_rows} 行（有效单号 ${rightPrep.stats.unique_valid_keys} 个）`,
     ],
     [
-      '合并配置',
-      `C表（${compareName}）主键 / 保留列`,
-      `${normalizeKeySpec(m.compare_key).join('+')} / 保留 ${retSpecsRaw.length} 列`,
-      `原始 ${retPrep.stats.raw_rows} 行 -> 拆单 ${retPrep.stats.after_explode_rows} 行（有效主键 ${retPrep.stats.unique_valid_keys} 个）`,
-    ],
-    [
-      '2合1 合并统计',
-      '主表总唯一主键数',
+      '合并统计',
+      '主表总唯一单号数',
       masterObjs.length,
-      `两表均命中 ${bothMatched} | 仅${leftName} ${onlyLeft} | 仅${rightName} ${onlyRight}`,
+      `两表均命中 ${bothMatched} | ${labelOnlyA} ${onlyLeft} | ${labelOnlyB} ${onlyRight}`,
     ],
     [
-      '2合1 合并统计',
-      '一主键多A / 多B / 多对多',
+      '合并统计',
+      '一单多条记录 / 多对多',
       `${multiLeft} / ${multiRight} / ${m2mKeys.size}`,
       `明细表共 ${detailRows.length} 行`,
     ],
+  ];
+
+  const summaryRows: CellValue[][] = [
+    ...mergeOnlySummaryRows,
     [
-      '退回表比对',
-      '退回记录数 / 唯一主键数',
+      '第3表比对',
+      '比对记录数 / 唯一单号数',
       `${returnRows.length} / ${retUniqueKeysSet.size}`,
       `需人工跟进异常/关注 ${anomalyRows.length} 条，反向差异 ${reverseCount} 条`,
     ],
     [
-      '退回表比对',
-      '退回单退款成功商品金额合计（元）',
+      '第3表比对',
+      '退款成功商品金额合计（元）',
       Math.round(retRefundedGoodsAmount * 100) / 100,
-      '按唯一主键去重统计',
+      '按唯一对齐单号去重统计',
     ],
   ];
 
   for (const [conc, cnt] of Object.entries(conclusionCounts)) {
-    summaryRows.push(['退回比对分布', conc, cnt, '']);
+    summaryRows.push(['比对结论分布', conc, cnt, '']);
   }
 
   return {
     shop,
+    hasTableC,
     masterHeaders,
     masterRows,
+    masterZones,
     detailHeaders,
     detailRows,
+    detailZones,
     returnHeaders,
     returnRows,
+    returnZones,
     anomalyHeaders,
     anomalyRows,
     summaryRows,
+    mergeOnlySummaryRows,
     stats: {
       masterTotalKeys: masterObjs.length,
       bothMatched,
@@ -1009,10 +1093,129 @@ export function runTwoInOneForShop(
   };
 }
 
+function makeZoneStyleMeta(
+  zones: TableColumnZones,
+  labels: TableDisplayLabels,
+): {
+  headerFills: string[];
+  headerFontColors: string[];
+  groupBanners: GroupBannerSpec[];
+  boundaryCols: BoundaryColSpec[];
+} {
+  const headerFills: string[] = [];
+  const headerFontColors: string[] = [];
+  const groupBanners: GroupBannerSpec[] = [];
+  const boundaryCols: BoundaryColSpec[] = [];
+
+  let cursor = 0;
+
+  if (zones.sysCount > 0) {
+    groupBanners.push({
+      label: '系统核对区',
+      startCol: cursor,
+      endCol: cursor + zones.sysCount - 1,
+      fillArgb: 'FF334155',
+    });
+    for (let i = 0; i < zones.sysCount; i++) {
+      headerFills.push('FFE2E8F0');
+      headerFontColors.push('FF0F172A');
+    }
+    cursor += zones.sysCount;
+  }
+
+  if ((zones.cCount ?? 0) > 0) {
+    const cLen = zones.cCount!;
+    boundaryCols.push({ colIndex: cursor, colorArgb: 'FF6D28D9' });
+    groupBanners.push({
+      label: labels.C || '表 C',
+      startCol: cursor,
+      endCol: cursor + cLen - 1,
+      fillArgb: 'FF6D28D9',
+    });
+    for (let i = 0; i < cLen; i++) {
+      headerFills.push('FFEDE9FE');
+      headerFontColors.push('FF4C1D95');
+    }
+    cursor += cLen;
+  }
+
+  if (zones.aCount > 0) {
+    boundaryCols.push({ colIndex: cursor, colorArgb: 'FF1D4ED8' });
+    groupBanners.push({
+      label: labels.A || '表 A',
+      startCol: cursor,
+      endCol: cursor + zones.aCount - 1,
+      fillArgb: 'FF1D4ED8',
+    });
+    for (let i = 0; i < zones.aCount; i++) {
+      headerFills.push('FFDBEAFE');
+      headerFontColors.push('FF1E3A8A');
+    }
+    cursor += zones.aCount;
+  }
+
+  if (zones.bCount > 0) {
+    boundaryCols.push({ colIndex: cursor, colorArgb: 'FFD97706' });
+    groupBanners.push({
+      label: labels.B || '表 B',
+      startCol: cursor,
+      endCol: cursor + zones.bCount - 1,
+      fillArgb: 'FFB45309',
+    });
+    for (let i = 0; i < zones.bCount; i++) {
+      headerFills.push('FFFEF3C7');
+      headerFontColors.push('FF78350F');
+    }
+  }
+
+  return { headerFills, headerFontColors, groupBanners, boundaryCols };
+}
+
+/**
+ * Step 3 direct export: Merge-Only Excel (Table A + Table B with clear dual-color banners & boundary dividers).
+ */
+export function buildMergeOnlySheetSpecs(
+  res: ShopTwoInOneResult,
+  tableLabels: TableDisplayLabels = DEFAULT_TABLE_LABELS,
+): StyledSheetSpec[] {
+  const masterMeta = makeZoneStyleMeta(res.masterZones, tableLabels);
+  const detailMeta = makeZoneStyleMeta(res.detailZones, tableLabels);
+  return [
+    {
+      name: '合并汇总',
+      headers: ['分类', '指标名称', '数值', '说明'],
+      rows: res.mergeOnlySummaryRows,
+      isLarge: false,
+    },
+    {
+      name: '合并主表(一单一行)',
+      headers: res.masterHeaders,
+      rows: res.masterRows,
+      isLarge: true,
+      ...masterMeta,
+    },
+    {
+      name: '合并明细表',
+      headers: res.detailHeaders,
+      rows: res.detailRows,
+      isLarge: true,
+      ...detailMeta,
+    },
+  ];
+}
+
+/**
+ * Step 4 full export: 5-sheet report including Table C comparison with color-coded table partitions.
+ */
 export function buildTwoInOneSheetSpecs(
   res: ShopTwoInOneResult,
   sheetsFlag: LogisticsConfig['merge']['output_sheets'],
+  tableLabels: TableDisplayLabels = DEFAULT_TABLE_LABELS,
 ): StyledSheetSpec[] {
+  const masterMeta = makeZoneStyleMeta(res.masterZones, tableLabels);
+  const detailMeta = makeZoneStyleMeta(res.detailZones, tableLabels);
+  const returnMeta = makeZoneStyleMeta(res.returnZones, tableLabels);
+
   const specs: StyledSheetSpec[] = [];
   if (sheetsFlag.summary) {
     specs.push({
@@ -1029,6 +1232,7 @@ export function buildTwoInOneSheetSpecs(
       rows: res.anomalyRows,
       highlightConclusionCol: true,
       isLarge: false,
+      ...returnMeta,
     });
   }
   if (sheetsFlag.return_compare) {
@@ -1038,6 +1242,7 @@ export function buildTwoInOneSheetSpecs(
       rows: res.returnRows,
       highlightConclusionCol: true,
       isLarge: false,
+      ...returnMeta,
     });
   }
   if (sheetsFlag.merged_master_1row_per_key) {
@@ -1046,6 +1251,7 @@ export function buildTwoInOneSheetSpecs(
       headers: res.masterHeaders,
       rows: res.masterRows,
       isLarge: true,
+      ...masterMeta,
     });
   }
   if (sheetsFlag.merged_detail) {
@@ -1054,6 +1260,7 @@ export function buildTwoInOneSheetSpecs(
       headers: res.detailHeaders,
       rows: res.detailRows,
       isLarge: true,
+      ...detailMeta,
     });
   }
   return specs;

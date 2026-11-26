@@ -96,7 +96,9 @@ export function AppShell({ plugins, activeId, onSelect, children }: AppShellProp
             <ShieldCheck size={15} />
             100% 浏览器本地计算
           </div>
-          <div>您的 Excel 账单与 PDF 发票仅在当前设备浏览器内存中解析，绝不上传任何服务器。</div>
+          <div>
+            您的表格、订单号与发票仅在本机浏览器内存中处理，<strong>绝不会上传或保存到 GitHub</strong>，关闭网页即彻底清除。
+          </div>
         </div>
       </aside>
 

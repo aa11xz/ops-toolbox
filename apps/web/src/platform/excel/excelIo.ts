@@ -8,6 +8,19 @@ export interface ParsedWorkbook {
 
 export type CellValue = string | number | null | undefined;
 
+export interface GroupBannerSpec {
+  label: string;
+  startCol: number; // 0-based inclusive
+  endCol: number;   // 0-based inclusive
+  fillArgb: string;
+  fontArgb?: string;
+}
+
+export interface BoundaryColSpec {
+  colIndex: number; // 0-based
+  colorArgb: string;
+}
+
 export interface StyledSheetSpec {
   name: string;
   headers: string[];
@@ -16,6 +29,9 @@ export interface StyledSheetSpec {
   highlightConclusionCol?: boolean;
   headerFills?: string[]; // Optional per-column ARGB hex (e.g. 'FFD9D9D9', 'FFFFF2CC')
   headerFontColor?: string;
+  headerFontColors?: string[];
+  groupBanners?: GroupBannerSpec[];
+  boundaryCols?: BoundaryColSpec[];
 }
 
 /**
@@ -151,21 +167,69 @@ export async function writeStyledWorkbook(specs: StyledSheetSpec[]): Promise<Arr
 
   for (const spec of specs) {
     const safeName = spec.name.slice(0, 31) || 'Sheet';
+    const hasBanners = Boolean(spec.groupBanners && spec.groupBanners.length > 0 && spec.headers.length > 0);
+    const headerRowIndex = hasBanners ? 2 : 1;
+
     const ws = wb.addWorksheet(safeName, {
-      views: [{ state: 'frozen', ySplit: 1 }],
+      views: [{ state: 'frozen', ySplit: headerRowIndex }],
     });
 
     const headers = spec.headers;
     const isLarge = spec.isLarge ?? spec.rows.length > 3000;
+    const boundaryMap = new Map<number, string>();
+    for (const b of spec.boundaryCols ?? []) {
+      boundaryMap.set(b.colIndex, b.colorArgb);
+    }
 
-    // Header row
+    // Optional Row 1: Group Banner Row
+    if (hasBanners && spec.groupBanners) {
+      const bannerLabels = Array<string>(headers.length).fill('');
+      for (const b of spec.groupBanners) {
+        if (b.startCol >= 0 && b.startCol < headers.length) {
+          bannerLabels[b.startCol] = b.label;
+        }
+      }
+      const bannerRow = ws.addRow(bannerLabels);
+      bannerRow.height = 22;
+      for (const b of spec.groupBanners) {
+        const s = Math.max(0, b.startCol);
+        const e = Math.min(headers.length - 1, b.endCol);
+        if (s > e) continue;
+        if (e > s) {
+          ws.mergeCells(1, s + 1, 1, e + 1);
+        }
+        for (let c = s; c <= e; c++) {
+          const cell = bannerRow.getCell(c + 1);
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: b.fillArgb },
+          };
+          cell.font = {
+            name: '微软雅黑',
+            size: 10,
+            bold: true,
+            color: { argb: b.fontArgb ?? 'FFFFFFFF' },
+          };
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+          const bColor = boundaryMap.get(c);
+          cell.border = bColor
+            ? { ...thinBorder, left: { style: 'medium', color: { argb: bColor } } }
+            : thinBorder;
+        }
+      }
+    }
+
+    // Column Header Row
     const headerRow = ws.addRow(headers);
     headerRow.height = 24;
     const defaultHeaderFill = 'FF1F4E78';
     const defaultFontColor = spec.headerFontColor ?? (spec.headerFills ? 'FF0F172A' : 'FFFFFFFF');
 
     headerRow.eachCell((cell, colNumber) => {
-      const fillHex = spec.headerFills?.[colNumber - 1] ?? defaultHeaderFill;
+      const colIdx = colNumber - 1;
+      const fillHex = spec.headerFills?.[colIdx] ?? defaultHeaderFill;
+      const fontHex = spec.headerFontColors?.[colIdx] ?? defaultFontColor;
       cell.fill = {
         type: 'pattern',
         pattern: 'solid',
@@ -175,10 +239,13 @@ export async function writeStyledWorkbook(specs: StyledSheetSpec[]): Promise<Arr
         name: '微软雅黑',
         size: 10,
         bold: true,
-        color: { argb: defaultFontColor },
+        color: { argb: fontHex },
       };
       cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-      cell.border = thinBorder;
+      const bColor = boundaryMap.get(colIdx);
+      cell.border = bColor
+        ? { ...thinBorder, left: { style: 'medium', color: { argb: bColor } } }
+        : thinBorder;
     });
 
     const conclusionIdx =
@@ -199,9 +266,12 @@ export async function writeStyledWorkbook(specs: StyledSheetSpec[]): Promise<Arr
             rowFillArgb = 'FFE2EFDA';
           }
         }
-        row.eachCell({ includeEmpty: true }, (cell) => {
+        row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+          const bColor = boundaryMap.get(colNumber - 1);
           cell.font = { name: '微软雅黑', size: 10 };
-          cell.border = thinBorder;
+          cell.border = bColor
+            ? { ...thinBorder, left: { style: 'medium', color: { argb: bColor } } }
+            : thinBorder;
           if (rowFillArgb) {
             cell.fill = {
               type: 'pattern',
@@ -210,11 +280,18 @@ export async function writeStyledWorkbook(specs: StyledSheetSpec[]): Promise<Arr
             };
           }
         });
+      } else if (boundaryMap.size > 0) {
+        // On large sheets, only stamp vertical boundary divider on the 1-3 transition columns
+        for (const [colIdx, bColor] of boundaryMap.entries()) {
+          row.getCell(colIdx + 1).border = {
+            left: { style: 'medium', color: { argb: bColor } },
+          };
+        }
       }
     }
 
     if (headers.length > 0) {
-      ws.autoFilter = `A1:${colLetter(headers.length)}${Math.max(1, spec.rows.length + 1)}`;
+      ws.autoFilter = `A${headerRowIndex}:${colLetter(headers.length)}${Math.max(headerRowIndex, spec.rows.length + headerRowIndex)}`;
     }
 
     // Adaptive column widths from header + first 100 rows

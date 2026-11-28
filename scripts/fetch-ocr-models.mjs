@@ -36,6 +36,24 @@ const MODEL_SPECS = [
       'https://hf-mirror.com/monkt/paddleocr-onnx/raw/main/languages/english/dict.txt',
     ],
   },
+  {
+    name: 'ch_rec.onnx',
+    description: 'PP-OCRv4 Mobile Chinese/English Recognizer (~10.4 MB, Apache-2.0)',
+    minBytes: 9_500_000,
+    urls: [
+      'https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx',
+      'https://hf-mirror.com/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx',
+    ],
+  },
+  {
+    name: 'ch_dict.txt',
+    description: 'PP-OCRv4 Chinese/English Character Dictionary (6623 chars)',
+    minBytes: 20_000,
+    urls: [
+      'https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/ppocr_keys_v1.txt',
+      'https://cdn.jsdelivr.net/gh/PaddlePaddle/PaddleOCR@main/ppocr/utils/ppocr_keys_v1.txt',
+    ],
+  },
 ];
 
 function ensureDir(dir) {

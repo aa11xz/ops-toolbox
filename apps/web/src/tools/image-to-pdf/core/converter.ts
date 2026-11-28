@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import { PDFDocument } from 'pdf-lib';
 import { safeFilename } from '../../../platform/excel/excelIo';
+import type { OcrTextRow } from '../../../platform/ocr/types';
+import { applyInvisibleTextLayers, type PageTextLayerInput } from './invisibleTextLayer';
 
 export type ImageOutputMode = 'merged' | 'separate';
 export type ImagePageSizeMode = 'original' | 'a4';
@@ -9,6 +11,9 @@ export interface ImageItemInput {
   name: string;
   mime: 'image/png' | 'image/jpeg';
   bytes: Uint8Array;
+  ocrRows?: OcrTextRow[];
+  ocrWidth?: number;
+  ocrHeight?: number;
 }
 
 const A4_WIDTH = 595.28;
@@ -19,7 +24,7 @@ async function appendImagePage(
   pdfDoc: PDFDocument,
   item: ImageItemInput,
   sizeMode: ImagePageSizeMode,
-): Promise<void> {
+): Promise<PageTextLayerInput | null> {
   const embedded =
     item.mime === 'image/png'
       ? await pdfDoc.embedPng(item.bytes)
@@ -28,21 +33,36 @@ async function appendImagePage(
   const imgW = embedded.width;
   const imgH = embedded.height;
 
+  let page;
+  let drawRect: { x: number; y: number; width: number; height: number };
+
   if (sizeMode === 'original') {
-    const page = pdfDoc.addPage([imgW, imgH]);
-    page.drawImage(embedded, { x: 0, y: 0, width: imgW, height: imgH });
-    return;
+    page = pdfDoc.addPage([imgW, imgH]);
+    drawRect = { x: 0, y: 0, width: imgW, height: imgH };
+    page.drawImage(embedded, drawRect);
+  } else {
+    page = pdfDoc.addPage([A4_WIDTH, A4_HEIGHT]);
+    const maxW = A4_WIDTH - A4_MARGIN * 2;
+    const maxH = A4_HEIGHT - A4_MARGIN * 2;
+    const scale = Math.min(maxW / imgW, maxH / imgH, 1);
+    const drawW = imgW * scale;
+    const drawH = imgH * scale;
+    const x = (A4_WIDTH - drawW) / 2;
+    const y = (A4_HEIGHT - drawH) / 2;
+    drawRect = { x, y, width: drawW, height: drawH };
+    page.drawImage(embedded, drawRect);
   }
 
-  const page = pdfDoc.addPage([A4_WIDTH, A4_HEIGHT]);
-  const maxW = A4_WIDTH - A4_MARGIN * 2;
-  const maxH = A4_HEIGHT - A4_MARGIN * 2;
-  const scale = Math.min(maxW / imgW, maxH / imgH, 1);
-  const drawW = imgW * scale;
-  const drawH = imgH * scale;
-  const x = (A4_WIDTH - drawW) / 2;
-  const y = (A4_HEIGHT - drawH) / 2;
-  page.drawImage(embedded, { x, y, width: drawW, height: drawH });
+  if (item.ocrRows && item.ocrRows.length > 0) {
+    return {
+      page,
+      rows: item.ocrRows,
+      ocrWidth: item.ocrWidth ?? imgW,
+      ocrHeight: item.ocrHeight ?? imgH,
+      drawRect,
+    };
+  }
+  return null;
 }
 
 export async function convertImagesToPdfOutput(
@@ -56,6 +76,7 @@ export async function convertImagesToPdfOutput(
   buffer: ArrayBuffer;
   filename: string;
   mime: string;
+  totalTextLines: number;
 }> {
   if (items.length === 0) {
     throw new Error('没有可转换的图片');
@@ -63,9 +84,14 @@ export async function convertImagesToPdfOutput(
 
   if (options.mode === 'merged') {
     const doc = await PDFDocument.create();
+    const layers: PageTextLayerInput[] = [];
     for (const item of items) {
-      await appendImagePage(doc, item, options.sizeMode);
+      const layer = await appendImagePage(doc, item, options.sizeMode);
+      if (layer) layers.push(layer);
     }
+    const totalTextLines =
+      layers.length > 0 ? applyInvisibleTextLayers(doc, layers) : 0;
+
     const bytes = await doc.save();
     const rawName = (options.mergedFilename || 'merged.pdf').trim();
     const filename = rawName.toLowerCase().endsWith('.pdf') ? rawName : `${rawName}.pdf`;
@@ -73,14 +99,20 @@ export async function convertImagesToPdfOutput(
       buffer: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
       filename,
       mime: 'application/pdf',
+      totalTextLines,
     };
   }
 
   const zip = new JSZip();
   const used = new Set<string>();
+  let totalTextLines = 0;
+
   for (const item of items) {
     const doc = await PDFDocument.create();
-    await appendImagePage(doc, item, options.sizeMode);
+    const layer = await appendImagePage(doc, item, options.sizeMode);
+    if (layer) {
+      totalTextLines += applyInvisibleTextLayers(doc, [layer]);
+    }
     const bytes = await doc.save();
     const stem = safeFilename(item.name.replace(/\.[^.]+$/, ''), 'image');
     let name = stem;
@@ -97,5 +129,6 @@ export async function convertImagesToPdfOutput(
     buffer: u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer,
     filename: `图片转PDF合集_${Date.now()}.zip`,
     mime: 'application/zip',
+    totalTextLines,
   };
 }

@@ -43,6 +43,7 @@ ops-toolbox/
 │           │   ├── registry/              #   ToolPlugin 契约与全局插件注册表
 │           │   ├── execution/             #   统一执行器（Browser Worker / Remote HTTP）
 │           │   ├── handoff/               #   纯内存跨插件数据流转桥（不落盘、零耦合）
+│           │   ├── ocr/                   #   共享浏览器 ONNX OCR 引擎（en_waybill + ch_general）
 │           │   ├── excel/                 #   公共 Excel IO、19位单号保护、统一样式导出
 │           │   ├── storage/               #   带 schemaVersion 迁移的 localStorage 方案管理
 │           │   ├── ui/                    #   公共账簿风格 UI 组件与错误边界
@@ -51,7 +52,7 @@ ops-toolbox/
 │           │   ├── _template/             #   ★ 复制即用的新工具标准模板
 │           │   ├── logistics-reconcile/   #   插件1：物流合并与对账 (A1 升级融合 B4)
 │           │   ├── invoice-pdf/           #   插件2：PDF 发票文字层解析 (原 B1-PDF)
-│           │   ├── image-to-pdf/          #   插件3：批量图片转 PDF (原 B3 轻量版)
+│           │   ├── image-to-pdf/          #   插件3：批量图片转 PDF（支持本地中文可搜索文字层）
 │           │   └── ocr-waybill/           #   插件4：纯浏览器条码 + 轻量 ONNX 单号识别与复核台
 │           └── __tests__/
 │               └── architecture.test.ts   # ★ 架构边界自动化测试

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  CheckCircle2,
+  Download,
   ImagePlus,
   Play,
   RefreshCw,
@@ -22,6 +24,7 @@ import type { ModelLoadProgress } from '../engine/onnxOcrEngine';
 import {
   buildWaybillExportWorkbook,
   decodeImageFileToRgba,
+  generateFocusStripDataUrl,
   isItemConfirmed,
   needsManualReview,
   WaybillWorkerSession,
@@ -37,12 +40,12 @@ import {
 } from '../schema';
 import { AdvancedEngineDrawer } from './AdvancedEngineDrawer';
 import { ResultList } from './ResultList';
-import { ReviewWorkbench } from './ReviewWorkbench';
+import { ReviewWorkbench, type ReviewScope } from './ReviewWorkbench';
 
-function formatStamp(): string {
+function formatStampWithSeconds(): string {
   const d = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
 export default function OcrWaybillPage() {
@@ -57,10 +60,17 @@ export default function OcrWaybillPage() {
     ),
   );
   const [items, setItems] = useState<WaybillItem[]>([]);
-  const [activeTab, setActiveTab] = useState<'review' | 'list'>('review');
+  const [activeTab, setActiveTab] = useState<'review' | 'list'>('list');
+  const [reviewScope, setReviewScope] = useState<ReviewScope>('all');
   const [activeInspectId, setActiveInspectId] = useState<string | null>(null);
 
   const [isRunning, setIsRunning] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [lastExport, setLastExport] = useState<{
+    url: string;
+    filename: string;
+    rowCount: number;
+  } | null>(null);
   const [batchProgress, setBatchProgress] = useState<{
     done: number;
     total: number;
@@ -71,6 +81,7 @@ export default function OcrWaybillPage() {
 
   const sessionRef = useRef<WaybillWorkerSession | null>(null);
   const cancelRef = useRef(false);
+  const lastExportUrlRef = useRef<string | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
 
@@ -83,6 +94,10 @@ export default function OcrWaybillPage() {
       cancelRef.current = true;
       session.dispose();
       sessionRef.current = null;
+      if (lastExportUrlRef.current) {
+        URL.revokeObjectURL(lastExportUrlRef.current);
+        lastExportUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -131,6 +146,7 @@ export default function OcrWaybillPage() {
     const total = targetItems.length;
     let processed = 0;
     let firstReviewId: string | null = null;
+    let firstDoneId: string | null = null;
     let reviewHitCount = 0;
     let autoHitCount = 0;
 
@@ -153,6 +169,12 @@ export default function OcrWaybillPage() {
           mode: runConfig.mode,
           rulePreset: runConfig.rulePreset,
         });
+        const stripDataUrl = await generateFocusStripDataUrl(
+          item.file,
+          output.focusBbox,
+          workW,
+          workH,
+        );
         const elapsed = Math.max(1, Math.round(performance.now() - t0));
 
         if (ocrWarning) {
@@ -162,6 +184,7 @@ export default function OcrWaybillPage() {
         const autoNum = output.acceptedNumber || '';
         const needsRev =
           output.status !== 'barcode_verified' && output.status !== 'dual_matched';
+        if (!firstDoneId) firstDoneId = item.id;
         if (needsRev) {
           reviewHitCount++;
           if (!firstReviewId) firstReviewId = item.id;
@@ -189,6 +212,7 @@ export default function OcrWaybillPage() {
                   usedOcr: output.usedOcr,
                   annotations: output.annotations,
                   focusBbox: output.focusBbox,
+                  stripDataUrl,
                   durationMs: elapsed,
                 }
               : x,
@@ -227,20 +251,25 @@ export default function OcrWaybillPage() {
     if (cancelRef.current) {
       pushToast(`已停止识别（已完成 ${processed} / ${total} 张）`, 'info');
     } else if (reviewHitCount > 0) {
+      setReviewScope('review');
       setActiveTab('review');
       if (firstReviewId) setActiveInspectId(firstReviewId);
       pushToast(
-        `识别完成：${autoHitCount} 张已自动通过，${reviewHitCount} 张待人工快速核对`,
+        `识别完成：${autoHitCount} 张绿灯通过，${reviewHitCount} 张待核对（核对台也可随时切到“仅绿灯已通过”抽查）`,
         'ok',
       );
     } else {
+      setReviewScope('passed');
       setActiveTab('list');
-      pushToast(`太顺了！全部 ${autoHitCount} 张面单条码已自动识别通过`, 'ok');
+      if (firstDoneId) setActiveInspectId(firstDoneId);
+      pushToast(`全部 ${autoHitCount} 张面单已自动识别通过，可在列表看小图或点进核对台抽查！`, 'ok');
     }
   };
 
   const handleAddFiles = (files: File[], autoStart = false) => {
-    const valid = files.filter((f) => f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp|heic)$/i.test(f.name));
+    const valid = files.filter(
+      (f) => f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp|heic)$/i.test(f.name),
+    );
     if (valid.length === 0) {
       pushToast('请选择 JPG / PNG / WebP 等常见面单图片', 'err');
       return;
@@ -294,6 +323,7 @@ export default function OcrWaybillPage() {
       status: null,
       manuallyReviewed: false,
       finalNumber: '',
+      stripDataUrl: undefined,
     }));
     setItems(reset);
     void runBatchOnItems(reset, config);
@@ -315,6 +345,11 @@ export default function OcrWaybillPage() {
     setItems([]);
     setActiveInspectId(null);
     setOcrWarningBanner(null);
+    if (lastExportUrlRef.current) {
+      URL.revokeObjectURL(lastExportUrlRef.current);
+      lastExportUrlRef.current = null;
+    }
+    setLastExport(null);
     pushToast('已彻底清空全部面单图片与识别结果', 'ok');
   };
 
@@ -354,16 +389,39 @@ export default function OcrWaybillPage() {
   };
 
   const handleExportExcel = async (deduplicate: boolean) => {
+    if (isExporting) return;
+    setIsExporting(true);
     try {
-      const buf = await buildWaybillExportWorkbook(items, { deduplicate });
-      const blob = new Blob([buf], {
+      const { buffer, rowCount } = await buildWaybillExportWorkbook(items, { deduplicate });
+      if (deduplicate && rowCount === 0) {
+        pushToast(
+          '当前暂无已确认的单号可去重导出——请先在核对台确认待核对项，或改点「导出全量明细」',
+          'info',
+        );
+        return;
+      }
+
+      const blob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
       const suffix = deduplicate ? '去重单号' : '全量明细';
-      downloadBlob(blob, `快递单号识别_${suffix}_${formatStamp()}.xlsx`);
-      pushToast(`Excel 已生成并开始下载（纯文本防科学计数法）`, 'ok');
+      const filename = `快递单号识别_${suffix}_${formatStampWithSeconds()}.xlsx`;
+
+      if (lastExportUrlRef.current) {
+        URL.revokeObjectURL(lastExportUrlRef.current);
+        lastExportUrlRef.current = null;
+      }
+
+      // Keep Blob URL alive until next export/clear so fallback anchor works 100% reliably
+      const url = downloadBlob(blob, filename, { revokeAfterMs: 0 });
+      lastExportUrlRef.current = url;
+      setLastExport({ url, filename, rowCount });
+
+      pushToast(`已导出 ${rowCount} 条记录（${filename}）`, 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '导出 Excel 失败', 'err');
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -425,7 +483,7 @@ export default function OcrWaybillPage() {
     handoffToTool('logistics-reconcile', {
       kind: 'tracking-number-list',
       createdAt: Date.now(),
-      batchName: `面单识别单号表_${formatStamp()}`,
+      batchName: `面单识别单号表_${formatStampWithSeconds()}`,
       items: handoffItems,
     });
   };
@@ -434,9 +492,9 @@ export default function OcrWaybillPage() {
     if (!sessionRef.current) return;
     try {
       await sessionRef.current.preloadOcr();
-      pushToast('本地轻量化 AI 模型已缓存至本机浏览器，后续离线也能用！', 'ok');
+      pushToast('本地 AI 模型与运行库已永久缓存至本机浏览器，关浏览器不丢失！', 'ok');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '模型下载失败，请检查网络', 'err');
+      pushToast(err instanceof Error ? err.message : '模型下载失败，请检查网络或使用离线导入', 'err');
     }
   };
 
@@ -488,7 +546,6 @@ export default function OcrWaybillPage() {
           onFiles={(files) => handleAddFiles(files, false)}
         />
 
-        {/* Hidden dedicated mobile inputs */}
         <input
           ref={galleryInputRef}
           type="file"
@@ -645,6 +702,27 @@ export default function OcrWaybillPage() {
         </div>
       )}
 
+      {/* Fallback Direct Save Bar (100% immune to browser multi-download blockers) */}
+      {lastExport && (
+        <div className="alert alert-ok" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+            <span>
+              最新 Excel 已生成：<strong>{lastExport.filename}</strong>（共 {lastExport.rowCount} 条）
+            </span>
+          </div>
+          <a
+            href={lastExport.url}
+            download={lastExport.filename}
+            className="btn btn-sm btn-success"
+            style={{ textDecoration: 'none' }}
+          >
+            <Download size={14} />
+            若浏览器拦截未弹出，点此直接保存
+          </a>
+        </div>
+      )}
+
       {/* KPI Summary */}
       {items.length > 0 && (
         <div className="kpi-grid">
@@ -658,7 +736,7 @@ export default function OcrWaybillPage() {
             <div className="kpi-value mono" style={{ color: 'var(--ok-text)' }}>
               {stats.confirmed}
             </div>
-            <div className="kpi-note">其中自动通过 {stats.autoConfirmed} 张</div>
+            <div className="kpi-note">其中绿灯自动通过 {stats.autoConfirmed} 张</div>
           </div>
           <div className="kpi-card">
             <div className="kpi-label">待人工快速核对</div>
@@ -696,10 +774,10 @@ export default function OcrWaybillPage() {
               className={`tab-btn${activeTab === 'review' ? ' active' : ''}`}
               onClick={() => setActiveTab('review')}
             >
-              「左图右改」人工核对台
+              「左图右改」核对与绿灯抽查台
               {stats.review > 0 && (
                 <span className="badge badge-warn" style={{ marginLeft: 6 }}>
-                  {stats.review}
+                  待核对 {stats.review}
                 </span>
               )}
             </button>
@@ -716,22 +794,28 @@ export default function OcrWaybillPage() {
             <ReviewWorkbench
               items={items}
               activeId={activeInspectId}
+              scope={reviewScope}
               duplicateMap={duplicateMap}
+              isExporting={isExporting}
+              onScopeChange={setReviewScope}
               onSelectId={setActiveInspectId}
               onConfirm={handleConfirmReview}
               onSkip={handleSkipReview}
+              onExportExcel={(dedup) => void handleExportExcel(dedup)}
             />
           ) : (
             <ResultList
               items={items}
               duplicateMap={duplicateMap}
-              onInspect={(id) => {
+              isExporting={isExporting}
+              onInspect={(id, preferredScope) => {
+                setReviewScope(preferredScope);
                 setActiveInspectId(id);
                 setActiveTab('review');
               }}
               onRemoveItem={handleRemoveItem}
-              onExportExcel={handleExportExcel}
-              onCopyNumbers={handleCopyNumbers}
+              onExportExcel={(dedup) => void handleExportExcel(dedup)}
+              onCopyNumbers={() => void handleCopyNumbers()}
               onSendToLogistics={handleSendToLogistics}
             />
           )}

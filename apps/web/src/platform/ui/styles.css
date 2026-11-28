@@ -1181,6 +1181,31 @@ th.b4-daily { background: #FEF3C7; color: #78350F; }
   word-break: break-all;
 }
 
+.waybill-row-strip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #FFFFFF;
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.waybill-row-strip-btn:hover {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
+
+.waybill-row-strip-img {
+  display: block;
+  max-width: 196px;
+  max-height: 46px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
 /* Toast */
 .toast-stack {
   position: fixed;

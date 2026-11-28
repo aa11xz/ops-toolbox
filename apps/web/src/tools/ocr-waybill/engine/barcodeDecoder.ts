@@ -4,6 +4,10 @@ import {
   type ReadInputBarcodeFormat,
   type ReaderOptions,
 } from 'zxing-wasm/reader';
+import {
+  fetchAssetWithCache,
+  normalizeBaseUrl,
+} from '../../../platform/ocr/modelCacheStore';
 import type { RulePreset } from '../schema';
 import {
   bboxArea,
@@ -16,8 +20,7 @@ import { autoContrastGrayRgba, type RgbaImage } from './imagePreprocess';
 
 /**
  * Strictly limit barcode decoding to 1D linear formats used by Chinese couriers.
- * Explicitly EXCLUDES QRCode, DataMatrix, Aztec, PDF417, and retail EAN-13/UPC codes
- * so packaging barcodes & WeChat QR codes never pollute tracking number extraction.
+ * Explicitly EXCLUDES QRCode, DataMatrix, Aztec, PDF417, and retail EAN-13/UPC codes.
  */
 export const COURIER_1D_FORMATS: ReadInputBarcodeFormat[] = [
   'Code128',
@@ -26,26 +29,45 @@ export const COURIER_1D_FORMATS: ReadInputBarcodeFormat[] = [
   'ITF',
 ];
 
-let zxingPrepared = false;
+let zxingPreparedPromise: Promise<void> | null = null;
 
 export async function ensureZxingReady(baseUrl: string): Promise<void> {
-  if (zxingPrepared) return;
-  const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
-  prepareZXingModule({
-    overrides: {
-      locateFile: (path: string) => {
-        if (path.endsWith('.wasm')) {
-          return `${normalizedBase}wasm/zxing_reader.wasm`;
-        }
-        return `${normalizedBase}wasm/${path}`;
-      },
-    },
+  if (zxingPreparedPromise) return zxingPreparedPromise;
+  const normalizedBase = normalizeBaseUrl(baseUrl);
+
+  zxingPreparedPromise = (async () => {
+    try {
+      // Load zxing_reader.wasm through persistent Cache Storage (0 re-fetch after 10-min HTTP expiry)
+      const { buffer } = await fetchAssetWithCache('wasm/zxing_reader.wasm', normalizedBase, {
+        retries: 2,
+      });
+      prepareZXingModule({
+        overrides: {
+          wasmBinary: buffer,
+        },
+      });
+    } catch {
+      // Fallback to locateFile URL if Cache Storage / direct fetch fails
+      prepareZXingModule({
+        overrides: {
+          locateFile: (path: string) => {
+            if (path.endsWith('.wasm')) {
+              return `${normalizedBase}wasm/zxing_reader.wasm`;
+            }
+            return `${normalizedBase}wasm/${path}`;
+          },
+        },
+      });
+    }
+  })().catch((err) => {
+    zxingPreparedPromise = null;
+    throw err;
   });
-  zxingPrepared = true;
+
+  return zxingPreparedPromise;
 }
 
 function toImageDataLike(img: RgbaImage): ImageData {
-  // Construct plain ImageData-compatible object accepted by zxing-wasm in workers
   if (typeof ImageData !== 'undefined') {
     const copy = new Uint8ClampedArray(img.data.length);
     copy.set(img.data);
@@ -127,7 +149,6 @@ export async function decodeCourierBarcodes(
     return firstPass;
   }
 
-  // Fallback pass with contrast enhancement for washed-out thermal prints
   const enhanced = autoContrastGrayRgba(img);
   return runSingleBarcodePass(enhanced, preset, offsetX, offsetY);
 }

@@ -326,13 +326,26 @@ export function safeFilename(value: string, fallback = '未命名'): string {
   return (cleaned || fallback).slice(0, 120);
 }
 
-export function downloadBlob(blob: Blob, filename: string): void {
+export function downloadBlob(
+  blob: Blob,
+  filename: string,
+  options: { revokeAfterMs?: number } = {},
+): string {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1500);
+  // Keep node briefly in DOM and extend Blob URL lifetime so slow Save-As dialogs & repeated downloads never drop
+  setTimeout(() => {
+    a.remove();
+  }, 100);
+  const ttl = options.revokeAfterMs ?? 60_000;
+  if (ttl > 0) {
+    setTimeout(() => URL.revokeObjectURL(url), ttl);
+  }
+  return url;
 }

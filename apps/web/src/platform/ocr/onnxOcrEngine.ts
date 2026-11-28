@@ -2,99 +2,44 @@ import * as ort from 'onnxruntime-web/wasm';
 import { decodeCtcGreedy, parseOcrDictionary } from './ctcDecode';
 import { extractDbNetBoxes } from './dbnetPostprocess';
 import { buildDetTensorData, buildRecTensorData, cropRgba } from './imagePreprocess';
+import {
+  fetchAssetWithCache,
+  normalizeBaseUrl,
+  OCR_MODEL_CACHE_NAME,
+} from './modelCacheStore';
 import type { ModelLoadProgress, OcrRecProfile, OcrTextRow, RgbaImage } from './types';
 
-export const OCR_MODEL_CACHE_NAME = 'ops-toolbox-ocr-models-v1';
+export { OCR_MODEL_CACHE_NAME };
 const REC_TARGET_HEIGHT = 48;
 
 const PROFILE_FILES: Record<
   OcrRecProfile,
-  { recFile: string; dictFile: string; label: string; sizeText: string }
+  { recRelPath: string; dictRelPath: string; label: string; sizeText: string }
 > = {
   en_waybill: {
-    recFile: 'rec.onnx',
-    dictFile: 'en_dict.txt',
+    recRelPath: 'models/rec.onnx',
+    dictRelPath: 'models/en_dict.txt',
     label: '单号英数识别模型',
     sizeText: '约 7.5 MB',
   },
   ch_general: {
-    recFile: 'ch_rec.onnx',
-    dictFile: 'ch_dict.txt',
+    recRelPath: 'models/ch_rec.onnx',
+    dictRelPath: 'models/ch_dict.txt',
     label: '中文全字符识别模型',
     sizeText: '约 10.4 MB',
   },
 };
 
-async function fetchWithCache(
-  url: string,
-  onChunk?: (loadedBytes: number, totalBytes: number) => void,
-): Promise<ArrayBuffer> {
-  const hasCacheApi = typeof caches !== 'undefined';
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
-  if (hasCacheApi) {
-    try {
-      const cache = await caches.open(OCR_MODEL_CACHE_NAME);
-      const cached = await cache.match(url);
-      if (cached && cached.ok) {
-        const buf = await cached.arrayBuffer();
-        if (buf.byteLength > 0) {
-          onChunk?.(buf.byteLength, buf.byteLength);
-          return buf;
-        }
-      }
-    } catch {
-      // Cache Storage may be unavailable in strict private mode
-    }
+function formatSpeed(bytesPerSec: number): string {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return '';
+  if (bytesPerSec >= 1024 * 1024) {
+    return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`;
   }
-
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`模型文件加载失败 (${res.status}): ${url}`);
-  }
-
-  const contentLength = Number(res.headers.get('content-length') || '0');
-  let buffer: ArrayBuffer;
-
-  if (res.body && contentLength > 0 && onChunk) {
-    const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        chunks.push(value);
-        received += value.byteLength;
-        onChunk(received, contentLength);
-      }
-    }
-    const merged = new Uint8Array(received);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    buffer = merged.buffer;
-  } else {
-    buffer = await res.arrayBuffer();
-    onChunk?.(buffer.byteLength, buffer.byteLength);
-  }
-
-  if (hasCacheApi && buffer.byteLength > 0) {
-    try {
-      const cache = await caches.open(OCR_MODEL_CACHE_NAME);
-      await cache.put(
-        url,
-        new Response(buffer.slice(0), {
-          headers: { 'Content-Type': 'application/octet-stream' },
-        }),
-      );
-    } catch {
-      // Ignore quota / private-mode storage errors
-    }
-  }
-
-  return buffer;
+  return `${Math.max(1, Math.round(bytesPerSec / 1024))} KB/s`;
 }
 
 export interface DetectRecognizeOptions {
@@ -111,6 +56,7 @@ export class BrowserOnnxOcrEngine {
   private recSession: ort.InferenceSession | null = null;
   private charset: string[] = [];
   private initPromise: Promise<void> | null = null;
+  private wasmBlobUrls: string[] = [];
 
   constructor(profile: OcrRecProfile = 'en_waybill') {
     this.profile = profile;
@@ -138,50 +84,107 @@ export class BrowserOnnxOcrEngine {
     baseUrl: string,
     onProgress?: (event: ModelLoadProgress) => void,
   ): Promise<void> {
-    const normalizedBase = baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+    const normalizedBase = normalizeBaseUrl(baseUrl);
     const spec = PROFILE_FILES[this.profile];
 
-    // Single-threaded SIMD WASM works on GitHub Pages without COOP/COEP headers
     ort.env.wasm.numThreads = 1;
-    ort.env.wasm.wasmPaths = `${normalizedBase}wasm/`;
     ort.env.logLevel = 'error';
 
     onProgress?.({
       status: 'downloading',
-      percent: 5,
-      message: '首次启动本地 AI 模型，正在加载文字定位模型（约 4.5 MB）...',
+      percent: 3,
+      message: `正在检查本机缓存并加载${spec.label}与 AI 运行库...`,
     });
 
-    const detUrl = `${normalizedBase}models/det.onnx`;
-    const recUrl = `${normalizedBase}models/${spec.recFile}`;
-    const dictUrl = `${normalizedBase}models/${spec.dictFile}`;
+    // Download ALL needed assets (WASM runtime + det + rec + dict) IN PARALLEL and lock into Cache Storage!
+    const assetsToFetch = [
+      { key: 'ortWasm', relPath: 'wasm/ort-wasm-simd-threaded.wasm', estimate: 14_848_852 },
+      { key: 'ortMjs', relPath: 'wasm/ort-wasm-simd-threaded.mjs', estimate: 24_738 },
+      { key: 'det', relPath: 'models/det.onnx', estimate: 4_745_517 },
+      { key: 'rec', relPath: spec.recRelPath, estimate: this.profile === 'ch_general' ? 10_857_958 : 7_830_888 },
+      { key: 'dict', relPath: spec.dictRelPath, estimate: this.profile === 'ch_general' ? 26_000 : 1_416 },
+    ] as const;
 
-    const detBuf = await fetchWithCache(detUrl, (loaded, total) => {
-      const pct = total > 0 ? Math.min(35, 5 + Math.round((loaded / total) * 30)) : 20;
-      onProgress?.({
-        status: 'downloading',
-        percent: pct,
-        message: '正在加载本地文字定位模型（仅首次需要，之后离线可用）...',
-      });
-    });
+    const progressMap = new Map<string, { loaded: number; total: number; fromCache: boolean }>();
+    for (const a of assetsToFetch) {
+      progressMap.set(a.key, { loaded: 0, total: a.estimate, fromCache: true });
+    }
 
-    const recBuf = await fetchWithCache(recUrl, (loaded, total) => {
-      const pct = total > 0 ? Math.min(78, 35 + Math.round((loaded / total) * 43)) : 55;
-      onProgress?.({
-        status: 'downloading',
-        percent: pct,
-        message: `正在加载本地${spec.label}（${spec.sizeText}，之后自动缓存本机）...`,
-      });
-    });
+    const startTime = performance.now();
+    let lastReportTime = 0;
 
-    const dictBuf = await fetchWithCache(dictUrl);
-    const dictText = new TextDecoder('utf-8').decode(dictBuf);
+    const emitAggregateProgress = (force = false) => {
+      const now = performance.now();
+      if (!force && now - lastReportTime < 180) return;
+      lastReportTime = now;
+
+      let totalLoaded = 0;
+      let totalExpected = 0;
+      let networkLoaded = 0;
+      let anyFromNetwork = false;
+
+      for (const entry of progressMap.values()) {
+        totalLoaded += entry.loaded;
+        totalExpected += Math.max(entry.total, entry.loaded);
+        if (!entry.fromCache) {
+          anyFromNetwork = true;
+          networkLoaded += entry.loaded;
+        }
+      }
+
+      const ratio = totalExpected > 0 ? Math.min(1, totalLoaded / totalExpected) : 0;
+      const pct = Math.max(5, Math.min(82, Math.round(5 + ratio * 77)));
+      const elapsedSec = Math.max(0.2, (now - startTime) / 1000);
+      const speedText = anyFromNetwork ? formatSpeed(networkLoaded / elapsedSec) : '';
+
+      const message = anyFromNetwork
+        ? `首次并行下载本地 AI 模型与运行库：${formatMb(totalLoaded)} / ${formatMb(totalExpected)}${speedText ? ` · ${speedText}` : ''}（下完后永久缓存本机，关浏览器不丢失）`
+        : `正在从本机浏览器持久缓存极速加载${spec.label}...`;
+
+      onProgress?.({ status: 'downloading', percent: pct, message });
+    };
+
+    const [ortWasmRes, ortMjsRes, detRes, recRes, dictRes] = await Promise.all(
+      assetsToFetch.map((item) =>
+        fetchAssetWithCache(item.relPath, normalizedBase, {
+          retries: 2,
+          onProgress: (loaded, total, fromCache) => {
+            progressMap.set(item.key, { loaded, total, fromCache });
+            emitAggregateProgress();
+          },
+        }),
+      ),
+    );
+    emitAggregateProgress(true);
+
+    // Inject permanently cached WASM + MJS via local Blob URLs so GitHub Pages' 10-min HTTP cache never re-fetches!
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      for (const old of this.wasmBlobUrls) {
+        try {
+          URL.revokeObjectURL(old);
+        } catch {
+          // ignore
+        }
+      }
+      const wasmUrl = URL.createObjectURL(
+        new Blob([ortWasmRes.buffer], { type: 'application/wasm' }),
+      );
+      const mjsUrl = URL.createObjectURL(
+        new Blob([ortMjsRes.buffer], { type: 'text/javascript' }),
+      );
+      this.wasmBlobUrls = [wasmUrl, mjsUrl];
+      ort.env.wasm.wasmPaths = { wasm: wasmUrl, mjs: mjsUrl };
+    } else {
+      ort.env.wasm.wasmPaths = `${normalizedBase}wasm/`;
+    }
+
+    const dictText = new TextDecoder('utf-8').decode(dictRes.buffer);
     this.charset = parseOcrDictionary(dictText);
 
     onProgress?.({
       status: 'downloading',
-      percent: 85,
-      message: '正在本机浏览器初始化推理引擎...',
+      percent: 88,
+      message: '正在本机浏览器初始化推理会话（无需联网）...',
     });
 
     const sessionOptions: ort.InferenceSession.SessionOptions = {
@@ -189,13 +192,24 @@ export class BrowserOnnxOcrEngine {
       graphOptimizationLevel: 'all',
     };
 
-    this.detSession = await ort.InferenceSession.create(new Uint8Array(detBuf), sessionOptions);
-    this.recSession = await ort.InferenceSession.create(new Uint8Array(recBuf), sessionOptions);
+    this.detSession = await ort.InferenceSession.create(
+      new Uint8Array(detRes.buffer),
+      sessionOptions,
+    );
+    this.recSession = await ort.InferenceSession.create(
+      new Uint8Array(recRes.buffer),
+      sessionOptions,
+    );
+
+    const allCached =
+      ortWasmRes.fromCache && detRes.fromCache && recRes.fromCache;
 
     onProgress?.({
       status: 'ready',
       percent: 100,
-      message: `本地${spec.label}已就绪（已缓存至本机浏览器）`,
+      message: allCached
+        ? `本地${spec.label}已从本机缓存秒速就绪（0 流量）`
+        : `本地${spec.label}已下载并永久缓存至本机浏览器`,
     });
   }
 

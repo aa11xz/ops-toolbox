@@ -1,6 +1,7 @@
 import { writeStyledWorkbook } from '../../../platform/excel/excelIo';
 import {
   WAYBILL_STATUS_LABELS,
+  type BBox,
   type HighlightAnnotation,
   type OcrCandidate,
   type RecognitionOutput,
@@ -27,12 +28,14 @@ export interface WaybillItem {
   suggestedNumber: string | null;
   /** User-confirmed or auto-accepted final tracking number. */
   finalNumber: string;
-  /** True once user explicitly reviewed/confirmed (or skipped) an item requiring review. */
+  /** True once user explicitly reviewed/confirmed (or skipped) an item. */
   manuallyReviewed: boolean;
   detail: string;
   usedOcr: boolean;
   annotations: HighlightAnnotation[];
-  focusBbox: [number, number, number, number] | null;
+  focusBbox: BBox | null;
+  /** Compact ~3-5KB JPEG crop of the barcode/tracking number region for fast list spot-checking. */
+  stripDataUrl?: string;
   durationMs: number;
 }
 
@@ -107,7 +110,6 @@ export async function decodeImageFileToRgba(
     ctx.drawImage(drawSource, 0, 0, outW, outH);
     const imageData = ctx.getImageData(0, 0, outW, outH);
 
-    // Release canvas backing store immediately (important on iOS Safari)
     canvas.width = 0;
     canvas.height = 0;
 
@@ -116,6 +118,91 @@ export async function decodeImageFileToRgba(
       width: outW,
       height: outH,
     };
+  } finally {
+    cleanup();
+  }
+}
+
+/**
+ * Generate a lightweight (~3-5KB) JPEG crop around the tracking number/barcode area
+ * so users can visually audit green auto-passed numbers directly inside the result table.
+ */
+export async function generateFocusStripDataUrl(
+  file: File,
+  focusBbox: BBox | null,
+  workWidth: number,
+  workHeight: number,
+): Promise<string | undefined> {
+  if (typeof document === 'undefined') return undefined;
+
+  let natW = 0;
+  let natH = 0;
+  let source: CanvasImageSource;
+  let cleanup = () => {};
+
+  try {
+    if (typeof createImageBitmap === 'function') {
+      const bmp = await createImageBitmap(file);
+      natW = bmp.width;
+      natH = bmp.height;
+      source = bmp;
+      cleanup = () => bmp.close();
+    } else {
+      const url = URL.createObjectURL(file);
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('decode failed'));
+        el.src = url;
+      });
+      natW = img.naturalWidth || img.width;
+      natH = img.naturalHeight || img.height;
+      source = img;
+      cleanup = () => URL.revokeObjectURL(url);
+    }
+
+    let cropX = 0;
+    let cropY = 0;
+    let cropW = natW;
+    let cropH = natH;
+
+    if (focusBbox && workWidth > 0 && workHeight > 0) {
+      const sx = natW / workWidth;
+      const sy = natH / workHeight;
+      const bw = Math.max(20, (focusBbox[2] - focusBbox[0]) * sx);
+      const bh = Math.max(16, (focusBbox[3] - focusBbox[1]) * sy);
+      // Include space right below barcode where human-readable digits are printed
+      const padX = Math.max(24, bw * 0.14);
+      const padTop = Math.max(12, bh * 0.25);
+      const padBottom = Math.max(28, bh * 0.85);
+
+      cropX = Math.max(0, Math.floor(focusBbox[0] * sx - padX));
+      cropY = Math.max(0, Math.floor(focusBbox[1] * sy - padTop));
+      cropW = Math.min(natW - cropX, Math.ceil(bw + padX * 2));
+      cropH = Math.min(natH - cropY, Math.ceil(bh + padTop + padBottom));
+    }
+
+    const maxW = 280;
+    const maxH = 68;
+    const scale = Math.min(maxW / Math.max(1, cropW), maxH / Math.max(1, cropH), 1);
+    const outW = Math.max(40, Math.round(cropW * scale));
+    const outH = Math.max(24, Math.round(cropH * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = outW;
+    canvas.height = outH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, outW, outH);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+    canvas.width = 0;
+    canvas.height = 0;
+    return dataUrl;
+  } catch {
+    return undefined;
   } finally {
     cleanup();
   }
@@ -246,7 +333,7 @@ export class WaybillWorkerSession {
 export async function buildWaybillExportWorkbook(
   items: WaybillItem[],
   options: { deduplicate: boolean },
-): Promise<ArrayBuffer> {
+): Promise<{ buffer: ArrayBuffer; rowCount: number }> {
   const seen = new Set<string>();
   const detailRows: Array<Array<string | number>> = [];
   let seq = 0;
@@ -294,7 +381,7 @@ export async function buildWaybillExportWorkbook(
     ]);
   }
 
-  return writeStyledWorkbook([
+  const buffer = await writeStyledWorkbook([
     {
       name: options.deduplicate ? '快递单号（已去重）' : '快递单号识别明细',
       headers: [
@@ -322,35 +409,6 @@ export async function buildWaybillExportWorkbook(
       ],
     },
   ]);
-}
 
-/**
- * Build a minimal clean Excel File in memory for zero-friction handoff to Module 1 (Logistics Reconcile).
- */
-export async function buildHandoffExcelFile(
-  items: Array<{
-    trackingNumber: string;
-    fileName: string;
-    statusLabel: string;
-    source: string;
-  }>,
-  batchName: string,
-): Promise<File> {
-  const rows = items.map((item, idx) => [
-    String(idx + 1),
-    item.trackingNumber,
-    item.source,
-    item.statusLabel,
-    item.fileName,
-  ]);
-  const buffer = await writeStyledWorkbook([
-    {
-      name: '单号识别清单',
-      headers: ['序号', '物流单号', '识别方式', '状态', '图片文件名'],
-      rows,
-    },
-  ]);
-  return new File([buffer], `${batchName}.xlsx`, {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-  });
+  return { buffer, rowCount: detailRows.length };
 }

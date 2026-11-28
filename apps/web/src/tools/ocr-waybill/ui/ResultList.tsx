@@ -14,13 +14,15 @@ import {
   needsManualReview,
   type WaybillItem,
 } from '../engine/waybillSessionClient';
+import type { ReviewScope } from './ReviewWorkbench';
 
 export type ResultFilter = 'all' | 'confirmed' | 'review' | 'duplicate' | 'not_found';
 
 interface ResultListProps {
   items: WaybillItem[];
   duplicateMap: Map<string, string[]>;
-  onInspect: (id: string) => void;
+  isExporting: boolean;
+  onInspect: (id: string, preferredScope: ReviewScope) => void;
   onRemoveItem: (id: string) => void;
   onExportExcel: (deduplicate: boolean) => void;
   onCopyNumbers: () => void;
@@ -30,6 +32,7 @@ interface ResultListProps {
 export function ResultList({
   items,
   duplicateMap,
+  isExporting,
   onInspect,
   onRemoveItem,
   onExportExcel,
@@ -75,13 +78,19 @@ export function ResultList({
 
   const hasConfirmed = counts.confirmed > 0;
 
+  const scopeForItem = (item: WaybillItem): ReviewScope => {
+    if (filter === 'confirmed') return 'passed';
+    if (filter === 'review') return 'review';
+    return isItemConfirmed(item) ? 'passed' : 'all';
+  };
+
   return (
     <div className="card">
       <div className="card-header">
         <div>
-          <h2 className="card-title">识别结果明细与导出</h2>
+          <h2 className="card-title">识别结果明细与导出（内嵌单号小图方便抽查绿灯）</h2>
           <div className="card-sub">
-            导出表格全列按纯文本保存（防 14–15 位单号变科学计数法），绝不写入收件人电话与地址
+            点任意行小图或「抽查/核对」可看完整原图并连续翻页；导出表格全列纯文本，绝不含地址电话
           </div>
         </div>
         <div className="btn-group btn-group-mobile-full">
@@ -97,20 +106,20 @@ export function ResultList({
           <button
             type="button"
             className="btn btn-success"
-            disabled={items.length === 0}
+            disabled={items.length === 0 || isExporting}
             onClick={() => onExportExcel(true)}
           >
             <Download size={16} />
-            导出 Excel（去重）
+            {isExporting ? '正在生成...' : '导出 Excel（去重）'}
           </button>
           <button
             type="button"
             className="btn"
-            disabled={items.length === 0}
+            disabled={items.length === 0 || isExporting}
             onClick={() => onExportExcel(false)}
           >
             <Download size={15} />
-            导出全量明细
+            {isExporting ? '正在生成...' : '导出全量明细'}
           </button>
           <button
             type="button"
@@ -147,7 +156,7 @@ export function ResultList({
             className={`pill${filter === 'confirmed' ? ' active' : ''}`}
             onClick={() => setFilter('confirmed')}
           >
-            已确认 ({counts.confirmed})
+            绿灯已确认 ({counts.confirmed})
           </button>
           <button
             type="button"
@@ -198,18 +207,19 @@ export function ResultList({
         <table>
           <thead>
             <tr>
-              <th style={{ width: 52 }}>#</th>
+              <th style={{ width: 46 }}>#</th>
               <th>图片文件名</th>
+              <th style={{ width: 210 }}>单号区小图（点图看原图）</th>
               <th>最终单号</th>
               <th>状态</th>
               <th>识别方式</th>
-              <th style={{ width: 140 }}>操作</th>
+              <th style={{ width: 138 }}>操作</th>
             </tr>
           </thead>
           <tbody>
             {filtered.length === 0 ? (
               <tr>
-                <td colSpan={6} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
+                <td colSpan={7} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: 24 }}>
                   当前筛选条件下没有记录
                 </td>
               </tr>
@@ -269,8 +279,29 @@ export function ResultList({
                 return (
                   <tr key={item.id} className={rowClass}>
                     <td className="mono">{idx + 1}</td>
-                    <td style={{ maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.fileName}>
+                    <td
+                      style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      title={item.fileName}
+                    >
                       {item.fileName}
+                    </td>
+                    <td>
+                      {item.stripDataUrl ? (
+                        <button
+                          type="button"
+                          className="waybill-row-strip-btn"
+                          onClick={() => onInspect(item.id, scopeForItem(item))}
+                          title="点击进入左图右改核对台查看完整原图"
+                        >
+                          <img
+                            src={item.stripDataUrl}
+                            alt={item.fileName}
+                            className="waybill-row-strip-img"
+                          />
+                        </button>
+                      ) : (
+                        <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>—</span>
+                      )}
                     </td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -298,10 +329,10 @@ export function ResultList({
                           type="button"
                           className="btn btn-sm"
                           disabled={item.state !== 'done'}
-                          onClick={() => onInspect(item.id)}
+                          onClick={() => onInspect(item.id, scopeForItem(item))}
                         >
                           <Eye size={13} />
-                          {needRev ? '核对' : '查看'}
+                          {needRev ? '核对' : '抽查'}
                         </button>
                         <button
                           type="button"
@@ -375,6 +406,22 @@ export function ResultList({
                   </span>
                 </div>
 
+                {item.stripDataUrl && (
+                  <button
+                    type="button"
+                    className="waybill-row-strip-btn"
+                    style={{ width: '100%' }}
+                    onClick={() => onInspect(item.id, scopeForItem(item))}
+                  >
+                    <img
+                      src={item.stripDataUrl}
+                      alt={item.fileName}
+                      className="waybill-row-strip-img"
+                      style={{ maxWidth: '100%' }}
+                    />
+                  </button>
+                )}
+
                 <div className="mobile-kv">
                   <span className="mobile-kv-label">单号</span>
                   <span className="mono" style={{ fontWeight: 700 }}>
@@ -395,10 +442,10 @@ export function ResultList({
                     className="btn btn-sm btn-primary"
                     style={{ flex: 1 }}
                     disabled={item.state !== 'done'}
-                    onClick={() => onInspect(item.id)}
+                    onClick={() => onInspect(item.id, scopeForItem(item))}
                   >
                     <Eye size={14} />
-                    {needRev ? '看原图核对' : '查看/修改'}
+                    {needRev ? '看原图核对' : '看原图抽查/修改'}
                   </button>
                   <button
                     type="button"

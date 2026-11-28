@@ -19,6 +19,10 @@ jobs:
           node-version: 22
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile || pnpm install
+      - name: Verify WASM asset staging script
+        env:
+          SKIP_OCR_MODEL_DOWNLOAD: '1'
+        run: pnpm fetch:models
       - run: pnpm check:all
 
   python-ocr-tests:

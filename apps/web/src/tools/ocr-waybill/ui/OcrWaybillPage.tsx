@@ -1,285 +1,750 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  ImagePlus,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import { downloadBlob } from '../../../platform/excel/excelIo';
+import { useToolHandoff } from '../../../platform/handoff/ToolHandoffContext';
 import { loadVersionedConfig, saveVersionedConfig } from '../../../platform/storage/versionedStorage';
+import { Dropzone } from '../../../platform/ui/Dropzone';
 import { useToast } from '../../../platform/ui/ToastContext';
+import {
+  findDuplicateNumberMap,
+  WAYBILL_STATUS_LABELS,
+} from '../core/combiner';
+import { normalizeTrackingText } from '../core/numberRules';
+import type { ModelLoadProgress } from '../engine/onnxOcrEngine';
+import {
+  buildWaybillExportWorkbook,
+  decodeImageFileToRgba,
+  isItemConfirmed,
+  needsManualReview,
+  WaybillWorkerSession,
+  type WaybillItem,
+} from '../engine/waybillSessionClient';
+import {
+  createDefaultWaybillConfig,
+  migrateWaybillConfig,
+  WAYBILL_CONFIG_STORAGE_KEY,
+  type RecognitionMode,
+  type RulePreset,
+  type WaybillToolConfig,
+} from '../schema';
+import { AdvancedEngineDrawer } from './AdvancedEngineDrawer';
+import { ResultList } from './ResultList';
+import { ReviewWorkbench } from './ReviewWorkbench';
 
-const OCR_CONFIG_KEY = 'ops_toolbox_ocr_endpoint_v1';
-
-interface OcrEndpointConfig {
-  schemaVersion: 1;
-  url: string;
+function formatStamp(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
 }
-
-const MOCK_QUEUE = [
-  {
-    id: 1,
-    file: '面单样本_001.jpg',
-    status: '条码与 OCR 冲突，待复核',
-    barcode: '79000000001001',
-    ocr: '79000000001007 (0.892)',
-    suggested: '79000000001001',
-    detail: '条码解码结尾为 1001，OCR 将末尾模糊数字误识为 7，请核对面单原图。',
-  },
-  {
-    id: 2,
-    file: '面单样本_002.jpg',
-    status: '仅 OCR 识别，待复核',
-    barcode: '（条码折痕未解码）',
-    ocr: 'YT0000000009988 (0.941)',
-    suggested: 'YT0000000009988',
-    detail: '条码区存在反光折痕，OCR 在号码行识别到 15 位圆通单号。',
-  },
-  {
-    id: 3,
-    file: '面单样本_003.jpg',
-    status: '存在多个号码，待复核',
-    barcode: '79000000002055',
-    ocr: '79000000002055 (0.961) | 79000000002056 (0.812)',
-    suggested: '79000000002055',
-    detail: '同图拍到两张相邻面单，请确认主面单号。',
-  },
-];
 
 export default function OcrWaybillPage() {
   const { pushToast } = useToast();
-  const [endpoint, setEndpoint] = useState<string>(() =>
-    loadVersionedConfig<OcrEndpointConfig>(
-      OCR_CONFIG_KEY,
-      (raw) => {
-        const obj = raw as { data?: { url?: string } };
-        return { schemaVersion: 1, url: obj?.data?.url || 'http://127.0.0.1:8765' };
-      },
-      () => ({ schemaVersion: 1, url: 'http://127.0.0.1:8765' }),
-    ).url,
-  );
-  const [connStatus, setConnStatus] = useState<'idle' | 'ok' | 'offline'>('idle');
-  const [queueIdx, setQueueIdx] = useState(0);
-  const [confirmInput, setConfirmInput] = useState(MOCK_QUEUE[0].suggested);
+  const { handoffToTool } = useToolHandoff();
 
-  const testHealth = async () => {
-    saveVersionedConfig<OcrEndpointConfig>(OCR_CONFIG_KEY, 1, {
-      schemaVersion: 1,
-      url: endpoint,
+  const [config, setConfig] = useState<WaybillToolConfig>(() =>
+    loadVersionedConfig(
+      WAYBILL_CONFIG_STORAGE_KEY,
+      migrateWaybillConfig,
+      createDefaultWaybillConfig,
+    ),
+  );
+  const [items, setItems] = useState<WaybillItem[]>([]);
+  const [activeTab, setActiveTab] = useState<'review' | 'list'>('review');
+  const [activeInspectId, setActiveInspectId] = useState<string | null>(null);
+
+  const [isRunning, setIsRunning] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    done: number;
+    total: number;
+    currentName: string;
+  } | null>(null);
+  const [modelStatus, setModelStatus] = useState<ModelLoadProgress | null>(null);
+  const [ocrWarningBanner, setOcrWarningBanner] = useState<string | null>(null);
+
+  const sessionRef = useRef<WaybillWorkerSession | null>(null);
+  const cancelRef = useRef(false);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const session = new WaybillWorkerSession((status) => {
+      setModelStatus(status);
     });
-    try {
-      const cleanUrl = endpoint.replace(/\/+$/, '');
-      const res = await fetch(`${cleanUrl}/health`, { signal: AbortSignal.timeout(2500) });
-      if (res.ok) {
-        setConnStatus('ok');
-        pushToast('已成功连接到本地/内网 OCR 推理服务！', 'ok');
-      } else {
-        setConnStatus('offline');
-        pushToast(`服务返回异常状态 ${res.status}`, 'err');
+    sessionRef.current = session;
+    return () => {
+      cancelRef.current = true;
+      session.dispose();
+      sessionRef.current = null;
+    };
+  }, []);
+
+  const updateConfig = (patch: Partial<WaybillToolConfig>) => {
+    const next: WaybillToolConfig = { ...config, ...patch, schemaVersion: 2 };
+    setConfig(next);
+    saveVersionedConfig(WAYBILL_CONFIG_STORAGE_KEY, 2, next);
+  };
+
+  const duplicateMap = useMemo(
+    () =>
+      findDuplicateNumberMap(
+        items.map((item) => ({ id: item.id, finalNumber: item.finalNumber })),
+      ),
+    [items],
+  );
+
+  const stats = useMemo(() => {
+    let queued = 0;
+    let done = 0;
+    let autoConfirmed = 0;
+    let review = 0;
+    let confirmed = 0;
+    let duplicateImages = 0;
+
+    for (const item of items) {
+      if (item.state === 'queued' || item.state === 'processing') queued++;
+      if (item.state === 'done') done++;
+      if (isItemConfirmed(item)) {
+        confirmed++;
+        if (!item.manuallyReviewed) autoConfirmed++;
       }
-    } catch {
-      setConnStatus('offline');
-      pushToast('未检测到运行中的 OCR 服务（当前处于一期离线状态）', 'info');
+      if (needsManualReview(item)) review++;
+      const norm = normalizeTrackingText(item.finalNumber);
+      if (norm && (duplicateMap.get(norm)?.length ?? 0) > 1) duplicateImages++;
+    }
+    return { total: items.length, queued, done, autoConfirmed, review, confirmed, duplicateImages };
+  }, [items, duplicateMap]);
+
+  const runBatchOnItems = async (targetItems: WaybillItem[], runConfig: WaybillToolConfig) => {
+    if (targetItems.length === 0 || !sessionRef.current) return;
+    cancelRef.current = false;
+    setIsRunning(true);
+    setOcrWarningBanner(null);
+
+    const total = targetItems.length;
+    let processed = 0;
+    let firstReviewId: string | null = null;
+    let reviewHitCount = 0;
+    let autoHitCount = 0;
+
+    setBatchProgress({ done: 0, total, currentName: targetItems[0].fileName });
+
+    for (const item of targetItems) {
+      if (cancelRef.current) break;
+
+      setBatchProgress({ done: processed, total, currentName: item.fileName });
+      setItems((prev) =>
+        prev.map((x) => (x.id === item.id ? { ...x, state: 'processing' } : x)),
+      );
+
+      const t0 = performance.now();
+      try {
+        const rgba = await decodeImageFileToRgba(item.file, 1600);
+        const workW = rgba.width;
+        const workH = rgba.height;
+        const { output, ocrWarning } = await sessionRef.current.recognizeRgba(rgba, {
+          mode: runConfig.mode,
+          rulePreset: runConfig.rulePreset,
+        });
+        const elapsed = Math.max(1, Math.round(performance.now() - t0));
+
+        if (ocrWarning) {
+          setOcrWarningBanner(ocrWarning);
+        }
+
+        const autoNum = output.acceptedNumber || '';
+        const needsRev =
+          output.status !== 'barcode_verified' && output.status !== 'dual_matched';
+        if (needsRev) {
+          reviewHitCount++;
+          if (!firstReviewId) firstReviewId = item.id;
+        } else {
+          autoHitCount++;
+        }
+
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  workWidth: workW,
+                  workHeight: workH,
+                  state: 'done',
+                  status: output.status,
+                  barcodeValues: output.barcodeValues,
+                  barcodeFormats: output.barcodeFormats,
+                  ocrCandidates: output.ocrCandidates,
+                  acceptedNumber: output.acceptedNumber,
+                  suggestedNumber: output.suggestedNumber,
+                  finalNumber: autoNum,
+                  manuallyReviewed: false,
+                  detail: output.detail,
+                  usedOcr: output.usedOcr,
+                  annotations: output.annotations,
+                  focusBbox: output.focusBbox,
+                  durationMs: elapsed,
+                }
+              : x,
+          ),
+        );
+      } catch (err) {
+        const elapsed = Math.max(1, Math.round(performance.now() - t0));
+        const errMsg = err instanceof Error ? err.message : '图片解析异常';
+        reviewHitCount++;
+        if (!firstReviewId) firstReviewId = item.id;
+
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? {
+                  ...x,
+                  state: 'done',
+                  status: 'error',
+                  finalNumber: '',
+                  manuallyReviewed: false,
+                  detail: `读取或识别失败：${errMsg}`,
+                  durationMs: elapsed,
+                }
+              : x,
+          ),
+        );
+      }
+
+      processed++;
+      setBatchProgress({ done: processed, total, currentName: item.fileName });
+    }
+
+    setIsRunning(false);
+    setBatchProgress(null);
+
+    if (cancelRef.current) {
+      pushToast(`已停止识别（已完成 ${processed} / ${total} 张）`, 'info');
+    } else if (reviewHitCount > 0) {
+      setActiveTab('review');
+      if (firstReviewId) setActiveInspectId(firstReviewId);
+      pushToast(
+        `识别完成：${autoHitCount} 张已自动通过，${reviewHitCount} 张待人工快速核对`,
+        'ok',
+      );
+    } else {
+      setActiveTab('list');
+      pushToast(`太顺了！全部 ${autoHitCount} 张面单条码已自动识别通过`, 'ok');
     }
   };
 
-  const remaining = MOCK_QUEUE.length - queueIdx;
-  const current = MOCK_QUEUE[queueIdx];
-
-  const handleConfirmNext = () => {
-    const nextIdx = Math.min(MOCK_QUEUE.length, queueIdx + 1);
-    setQueueIdx(nextIdx);
-    if (MOCK_QUEUE[nextIdx]) {
-      setConfirmInput(MOCK_QUEUE[nextIdx].suggested);
+  const handleAddFiles = (files: File[], autoStart = false) => {
+    const valid = files.filter((f) => f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp|heic)$/i.test(f.name));
+    if (valid.length === 0) {
+      pushToast('请选择 JPG / PNG / WebP 等常见面单图片', 'err');
+      return;
     }
-    pushToast('已记录复核单号（二期概念演示）', 'ok');
+
+    const added: WaybillItem[] = valid.map((file, idx) => ({
+      id: `wb_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+      file,
+      fileName: file.name || `拍照面单_${idx + 1}.jpg`,
+      fileSize: file.size,
+      workWidth: 0,
+      workHeight: 0,
+      state: 'queued',
+      status: null,
+      barcodeValues: [],
+      barcodeFormats: [],
+      ocrCandidates: [],
+      acceptedNumber: null,
+      suggestedNumber: null,
+      finalNumber: '',
+      manuallyReviewed: false,
+      detail: '等待识别',
+      usedOcr: false,
+      annotations: [],
+      focusBbox: null,
+      durationMs: 0,
+    }));
+
+    setItems((prev) => [...prev, ...added]);
+    pushToast(`已添加 ${added.length} 张面单图片（仅保留在本机浏览器内存）`, 'ok');
+
+    if (autoStart && !isRunning) {
+      void runBatchOnItems(added, config);
+    }
+  };
+
+  const handleStartQueued = () => {
+    const queued = items.filter((i) => i.state === 'queued');
+    if (queued.length === 0) {
+      pushToast('当前没有待识别的新图片，可点「重新识别全部」或继续添图', 'info');
+      return;
+    }
+    void runBatchOnItems(queued, config);
+  };
+
+  const handleRerunAll = () => {
+    if (items.length === 0) return;
+    const reset = items.map((i) => ({
+      ...i,
+      state: 'queued' as const,
+      status: null,
+      manuallyReviewed: false,
+      finalNumber: '',
+    }));
+    setItems(reset);
+    void runBatchOnItems(reset, config);
+  };
+
+  const handleStop = () => {
+    cancelRef.current = true;
+    sessionRef.current?.dispose();
+    sessionRef.current = new WaybillWorkerSession((status) => setModelStatus(status));
+    setItems((prev) =>
+      prev.map((i) => (i.state === 'processing' ? { ...i, state: 'queued' } : i)),
+    );
+    setIsRunning(false);
+    setBatchProgress(null);
+  };
+
+  const handleClearAll = () => {
+    if (isRunning) handleStop();
+    setItems([]);
+    setActiveInspectId(null);
+    setOcrWarningBanner(null);
+    pushToast('已彻底清空全部面单图片与识别结果', 'ok');
+  };
+
+  const handleConfirmReview = (id: string, trackingNumber: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              finalNumber: trackingNumber,
+              manuallyReviewed: true,
+            }
+          : item,
+      ),
+    );
+    pushToast(`已确认单号：${trackingNumber}`, 'ok');
+  };
+
+  const handleSkipReview = (id: string) => {
+    setItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              finalNumber: '',
+              manuallyReviewed: true,
+            }
+          : item,
+      ),
+    );
+    pushToast('已跳过该图片（留空）', 'info');
+  };
+
+  const handleRemoveItem = (id: string) => {
+    setItems((prev) => prev.filter((item) => item.id !== id));
+    if (activeInspectId === id) setActiveInspectId(null);
+  };
+
+  const handleExportExcel = async (deduplicate: boolean) => {
+    try {
+      const buf = await buildWaybillExportWorkbook(items, { deduplicate });
+      const blob = new Blob([buf], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const suffix = deduplicate ? '去重单号' : '全量明细';
+      downloadBlob(blob, `快递单号识别_${suffix}_${formatStamp()}.xlsx`);
+      pushToast(`Excel 已生成并开始下载（纯文本防科学计数法）`, 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '导出 Excel 失败', 'err');
+    }
+  };
+
+  const handleCopyNumbers = async () => {
+    const uniqueNums = Array.from(
+      new Set(
+        items
+          .filter((i) => isItemConfirmed(i))
+          .map((i) => normalizeTrackingText(i.finalNumber))
+          .filter(Boolean),
+      ),
+    );
+    if (uniqueNums.length === 0) {
+      pushToast('暂无已确认的单号可复制', 'info');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(uniqueNums.join('\n'));
+      pushToast(`已复制 ${uniqueNums.length} 个去重后的快递单号到剪贴板`, 'ok');
+    } catch {
+      pushToast('浏览器未授予剪贴板权限，请使用导出 Excel 功能', 'err');
+    }
+  };
+
+  const handleSendToLogistics = () => {
+    const seen = new Set<string>();
+    const handoffItems = items
+      .filter((i) => isItemConfirmed(i))
+      .map((i) => {
+        const trackingNumber = normalizeTrackingText(i.finalNumber);
+        const statusLabel = i.manuallyReviewed
+          ? '已人工确认'
+          : i.status
+            ? WAYBILL_STATUS_LABELS[i.status]
+            : '已确认';
+        const source = i.manuallyReviewed
+          ? '人工核对'
+          : i.status === 'dual_matched'
+            ? '条码 + 本地 AI'
+            : '一维条码';
+        return {
+          trackingNumber,
+          fileName: i.fileName,
+          statusLabel,
+          source,
+        };
+      })
+      .filter((x) => {
+        if (!x.trackingNumber || seen.has(x.trackingNumber)) return false;
+        seen.add(x.trackingNumber);
+        return true;
+      });
+
+    if (handoffItems.length === 0) {
+      pushToast('请先确认至少 1 个快递单号再带入物流对账', 'info');
+      return;
+    }
+
+    handoffToTool('logistics-reconcile', {
+      kind: 'tracking-number-list',
+      createdAt: Date.now(),
+      batchName: `面单识别单号表_${formatStamp()}`,
+      items: handoffItems,
+    });
+  };
+
+  const handlePreloadModel = async () => {
+    if (!sessionRef.current) return;
+    try {
+      await sessionRef.current.preloadOcr();
+      pushToast('本地轻量化 AI 模型已缓存至本机浏览器，后续离线也能用！', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '模型下载失败，请检查网络', 'err');
+    }
   };
 
   return (
     <>
-      <div className="alert alert-warn">
+      <div className="alert alert-ok">
+        <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 2 }} />
         <div>
-          <strong>二期功能规划与接口预留（一期不含 165MB OCR 模型）：</strong>
-          <span>
-            双链路单号识别（ZXing-C++ + PaddleOCR）源码已脱敏归档在仓库 <code>services/ocr-worker/</code> 中，模型权重托管于 GitHub Releases。
-          </span>
+          <strong>100% 纯浏览器本地识别 · 0 接口费 · 绝不上传隐私图片：</strong>
+          所有快递面单均在当前手机/电脑浏览器内存中识别，自动屏蔽二维码与包装商品条码；导出表格绝不包含收件人手机号与地址。
         </div>
       </div>
 
+      {ocrWarningBanner && (
+        <div className="alert alert-warn">
+          <div>
+            <strong>提示：</strong>
+            {ocrWarningBanner}
+          </div>
+        </div>
+      )}
+
+      {/* Step 1: Import & Recognition Controls */}
       <div className="card">
         <div className="card-header">
           <div>
-            <h2 className="card-title">本地 / 内网 OCR 推理服务配置（预留接口）</h2>
+            <h2 className="card-title">1. 导入面单照片与识别设置</h2>
             <div className="card-sub">
-              在带显卡电脑启动本地识别服务后，在此填入服务地址即可解锁图片自动识别单号
+              支持电脑一次拖入几十~几百张面单，或手机相册批量多选 / 现场连拍追加
             </div>
           </div>
-          <span className={`badge badge-${connStatus === 'ok' ? 'ok' : 'neutral'}`}>
-            {connStatus === 'ok' ? '服务已连接' : connStatus === 'offline' ? '未检测到服务' : '未连接（二期开放）'}
-          </span>
+          {items.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              onClick={handleClearAll}
+            >
+              <Trash2 size={14} />
+              一键清空全部（{items.length} 张）
+            </button>
+          )}
         </div>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <input
-            className="input"
-            style={{ maxWidth: 360 }}
-            value={endpoint}
-            onChange={(e) => setEndpoint(e.target.value)}
-          />
-          <button className="btn btn-primary" onClick={testHealth}>
-            保存并测试连接
+
+        <Dropzone
+          accept="image/*"
+          multiple
+          title="拖拽面单图片到这里，或点击从电脑/相册批量选择"
+          subtitle="支持 JPG / PNG / WebP · 每次建议 200~300 张以内 · 选完点击下方「开始批量识别」或手机拍照即自动识别"
+          onFiles={(files) => handleAddFiles(files, false)}
+        />
+
+        {/* Hidden dedicated mobile inputs */}
+        <input
+          ref={galleryInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const list = Array.from(e.target.files ?? []);
+            if (list.length > 0) handleAddFiles(list, false);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={cameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const list = Array.from(e.target.files ?? []);
+            if (list.length > 0) handleAddFiles(list, true);
+            e.target.value = '';
+          }}
+        />
+
+        <div className="btn-group btn-group-mobile-full" style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => galleryInputRef.current?.click()}
+          >
+            <ImagePlus size={16} />
+            从相册 / 文件夹多选图片
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => cameraInputRef.current?.click()}
+          >
+            <Camera size={16} />
+            手机直接拍照并自动识别
           </button>
         </div>
-      </div>
 
-      <div className="card">
-        <div className="card-header">
+        <div className="form-grid" style={{ marginTop: 14 }}>
           <div>
-            <h2 className="card-title">二期概念演示：「左图右改」快递单号人工复核台</h2>
-            <div className="card-sub">
-              自动采用条码与 OCR 一致项，仅将冲突/异常单推进复核队列，回车确认自动下一张
-            </div>
+            <label className="field-label" htmlFor="waybill-mode-select">
+              识别速度与核对策略
+            </label>
+            <select
+              id="waybill-mode-select"
+              className="select"
+              value={config.mode}
+              disabled={isRunning}
+              onChange={(e) => updateConfig({ mode: e.target.value as RecognitionMode })}
+            >
+              <option value="smart_cascade">
+                智能分层极速模式（推荐：清晰条码秒过，扫不出自动用本地 AI 兜底）
+              </option>
+              <option value="strict_dual">
+                严格双核模式（每张同时跑条码 + 本地 AI 交叉核对，速度较慢）
+              </option>
+            </select>
           </div>
-          <span className={`badge badge-${remaining > 0 ? 'warn' : 'ok'}`}>
-            待复核队列：剩余 {remaining} / {MOCK_QUEUE.length} 张
-          </span>
+
+          <div>
+            <label className="field-label" htmlFor="waybill-rule-select">
+              快递单号匹配范围（默认自动屏蔽手机号与打印时间）
+            </label>
+            <select
+              id="waybill-rule-select"
+              className="select"
+              value={config.rulePreset}
+              disabled={isRunning}
+              onChange={(e) => updateConfig({ rulePreset: e.target.value as RulePreset })}
+            >
+              <option value="mainstream_cn">
+                国内主流快递全兼容（12–15位纯数字 + 顺丰 SF / 圆通 YT / 极兔 JT / 京东 JD / 德邦 DPK）
+              </option>
+              <option value="strict_digits_12_14">
+                仅 12–14 位纯数字（严格模式：中通 / EMS / 邮政，不认字母前缀）
+              </option>
+            </select>
+          </div>
         </div>
 
-        {remaining > 0 && current ? (
-          <div className="ocr-split">
-            <div className="waybill-canvas">
-              <svg
-                width="100%"
-                viewBox="0 0 380 230"
-                style={{
-                  maxWidth: 380,
-                  background: '#fff',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 8,
-                }}
-              >
-                <rect
-                  x="12"
-                  y="12"
-                  width="356"
-                  height="206"
-                  rx="4"
-                  fill="#ffffff"
-                  stroke="#94a3b8"
-                  strokeDasharray="4 3"
-                />
-                <text x="24" y="38" fontSize="14" fontWeight="bold" fill="#0f172a">
-                  示范快递 · 电子面单 ({current.file})
-                </text>
-                <rect
-                  x="24"
-                  y="52"
-                  width="332"
-                  height="58"
-                  rx="4"
-                  fill="#eff6ff"
-                  stroke="#2563eb"
-                  strokeWidth="2"
-                />
-                <g fill="#0f172a">
-                  <rect x="40" y="62" width="4" height="36" />
-                  <rect x="48" y="62" width="2" height="36" />
-                  <rect x="54" y="62" width="6" height="36" />
-                  <rect x="65" y="62" width="3" height="36" />
-                  <rect x="73" y="62" width="5" height="36" />
-                  <rect x="84" y="62" width="2" height="36" />
-                  <rect x="92" y="62" width="7" height="36" />
-                  <rect x="104" y="62" width="3" height="36" />
-                  <rect x="114" y="62" width="4" height="36" />
-                  <rect x="124" y="62" width="6" height="36" />
-                </g>
-                <text x="150" y="86" fontSize="11" fill="#1d4ed8" fontWeight="bold">
-                  ZXing 条码高亮框
-                </text>
-                <rect
-                  x="24"
-                  y="124"
-                  width="332"
-                  height="38"
-                  rx="4"
-                  fill="#fef3c7"
-                  stroke="#d97706"
-                  strokeWidth="2"
-                />
-                <text
-                  x="34"
-                  y="148"
-                  fontSize="14"
-                  fontFamily="monospace"
-                  fontWeight="bold"
-                  fill="#92400e"
-                >
-                  {current.suggested}
-                </text>
-                <text x="232" y="148" fontSize="11" fill="#b45309" fontWeight="bold">
-                  PaddleOCR 数字行
-                </text>
-                <text x="24" y="192" fontSize="12" fill="#64748b">
-                  收寄件人地址与电话不写入导出结果表
-                </text>
-              </svg>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div>
-                <span className="badge badge-warn">{current.status}</span>
-              </div>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>{current.detail}</div>
-              <div
-                style={{
-                  background: 'var(--bg-subtle)',
-                  border: '1px solid var(--border)',
-                  borderRadius: 8,
-                  padding: '10px 12px',
-                  fontSize: 12.5,
-                }}
-              >
-                <div>
-                  <strong>条码解码：</strong>
-                  <span className="mono">{current.barcode}</span>
-                </div>
-                <div style={{ marginTop: 4 }}>
-                  <strong>OCR 候选：</strong>
-                  <span className="mono">{current.ocr}</span>
-                </div>
-              </div>
-              <div>
-                <label className="field-label">最终确认单号（可直接编辑或回车确认）</label>
-                <input
-                  className="input mono"
-                  value={confirmInput}
-                  onChange={(e) => setConfirmInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleConfirmNext();
-                  }}
-                />
-              </div>
-              <div className="btn-group btn-group-mobile-full">
-                <button className="btn btn-primary" onClick={handleConfirmNext}>
-                  确认采用并跳下一张
-                </button>
-                <button className="btn" onClick={handleConfirmNext}>
-                  跳过留空
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div style={{ textAlign: 'center', padding: '24px 12px' }}>
-            <span className="badge badge-ok" style={{ fontSize: 13, padding: '5px 12px' }}>
-              全部 {MOCK_QUEUE.length} 张待复核样本已处理完毕！
-            </span>
-            <div className="btn-group" style={{ justifyContent: 'center', marginTop: 14 }}>
+        <div className="btn-group btn-group-mobile-full" style={{ marginTop: 14 }}>
+          {!isRunning ? (
+            <>
               <button
-                className="btn btn-sm"
-                onClick={() => {
-                  setQueueIdx(0);
-                  setConfirmInput(MOCK_QUEUE[0].suggested);
-                }}
+                type="button"
+                className="btn btn-primary"
+                disabled={stats.queued === 0}
+                onClick={handleStartQueued}
               >
-                重新演示复核队列
+                <Play size={16} />
+                开始批量识别{stats.queued > 0 ? `（待处理 ${stats.queued} 张）` : ''}
               </button>
+              {stats.done > 0 && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={handleRerunAll}
+                >
+                  <RefreshCw size={15} />
+                  用当前规则重新识别全部（{stats.total} 张）
+                </button>
+              )}
+            </>
+          ) : (
+            <button type="button" className="btn btn-danger" onClick={handleStop}>
+              <Square size={15} />
+              停止识别
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Live Progress Bars */}
+      {modelStatus && modelStatus.status === 'downloading' && (
+        <div className="progress-box">
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13 }}>
+            <strong>{modelStatus.message}</strong>
+            <span className="mono">{modelStatus.percent}%</span>
+          </div>
+          <div className="progress-track">
+            <div className="progress-fill" style={{ width: `${modelStatus.percent}%` }} />
+          </div>
+        </div>
+      )}
+
+      {batchProgress && (
+        <div className="progress-box">
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontSize: 13 }}>
+            <span>
+              正在识别：<strong>{batchProgress.currentName}</strong>
+            </span>
+            <span className="mono">
+              {batchProgress.done} / {batchProgress.total} 张
+            </span>
+          </div>
+          <div className="progress-track">
+            <div
+              className="progress-fill"
+              style={{
+                width: `${
+                  batchProgress.total > 0
+                    ? Math.round((batchProgress.done / batchProgress.total) * 100)
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* KPI Summary */}
+      {items.length > 0 && (
+        <div className="kpi-grid">
+          <div className="kpi-card">
+            <div className="kpi-label">本批面单总数</div>
+            <div className="kpi-value mono">{stats.total}</div>
+            <div className="kpi-note">已完成 {stats.done} 张</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">已确认可用单号</div>
+            <div className="kpi-value mono" style={{ color: 'var(--ok-text)' }}>
+              {stats.confirmed}
+            </div>
+            <div className="kpi-note">其中自动通过 {stats.autoConfirmed} 张</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">待人工快速核对</div>
+            <div
+              className="kpi-value mono"
+              style={{ color: stats.review > 0 ? 'var(--warn-text)' : 'var(--ok-text)' }}
+            >
+              {stats.review}
+            </div>
+            <div className="kpi-note">多码拦截 / 纯 AI 识别 / 未识别</div>
+          </div>
+          <div className="kpi-card">
+            <div className="kpi-label">重复拍摄提醒</div>
+            <div
+              className="kpi-value mono"
+              style={{ color: stats.duplicateImages > 0 ? 'var(--warn-text)' : 'var(--text-muted)' }}
+            >
+              {stats.duplicateImages}
+            </div>
+            <div className="kpi-note">
+              {duplicateMap.size > 0
+                ? `发现 ${duplicateMap.size} 个重复单号，导出可一键去重`
+                : '暂未发现重复拍摄单号'}
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
+
+      {/* Step 2 & 3: Switch between Review Workbench and Full Result List */}
+      {items.length > 0 && (
+        <>
+          <div className="tabs" role="tablist">
+            <button
+              type="button"
+              className={`tab-btn${activeTab === 'review' ? ' active' : ''}`}
+              onClick={() => setActiveTab('review')}
+            >
+              「左图右改」人工核对台
+              {stats.review > 0 && (
+                <span className="badge badge-warn" style={{ marginLeft: 6 }}>
+                  {stats.review}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              className={`tab-btn${activeTab === 'list' ? ' active' : ''}`}
+              onClick={() => setActiveTab('list')}
+            >
+              全部结果列表与导出 ({items.length})
+            </button>
+          </div>
+
+          {activeTab === 'review' ? (
+            <ReviewWorkbench
+              items={items}
+              activeId={activeInspectId}
+              duplicateMap={duplicateMap}
+              onSelectId={setActiveInspectId}
+              onConfirm={handleConfirmReview}
+              onSkip={handleSkipReview}
+            />
+          ) : (
+            <ResultList
+              items={items}
+              duplicateMap={duplicateMap}
+              onInspect={(id) => {
+                setActiveInspectId(id);
+                setActiveTab('review');
+              }}
+              onRemoveItem={handleRemoveItem}
+              onExportExcel={handleExportExcel}
+              onCopyNumbers={handleCopyNumbers}
+              onSendToLogistics={handleSendToLogistics}
+            />
+          )}
+        </>
+      )}
+
+      <AdvancedEngineDrawer
+        modelStatus={modelStatus}
+        remoteEndpoint={config.remoteEndpoint}
+        onRemoteEndpointChange={(url) => updateConfig({ remoteEndpoint: url })}
+        onPreloadModel={handlePreloadModel}
+        isBusy={isRunning}
+      />
     </>
   );
 }

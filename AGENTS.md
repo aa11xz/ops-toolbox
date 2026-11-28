@@ -8,10 +8,10 @@
 
 - **项目名称**：轻舟办公台 (`ops-toolbox`)
 - **仓库定位**：Public 开源仓库（`aa11xz/ops-toolbox`），通过 GitHub Pages 提供免安装、100% 浏览器本地计算的电商/财务办公工具箱。
-- **当前生命周期阶段**：**阶段 1（文档底座与交互式 HTML 原型）已完成**；阶段 2（正式工程代码搭建、测试与 GitHub Pages 部署）待人工验收后启动。
+- **当前生命周期阶段**：**第一期（物流对账、发票解析、批量图转 PDF）与第二期（路线 C 纯浏览器双层 AI 快递单号识别 + 模块 1 内存直传联动）均已上线**（`v2.0`）；第三期（B3 中文可搜索 PDF / 可选云端或本地 GPU 增强）按需扩展。
 - **核心原则**：
-  - 第一期全部非 OCR 功能在用户浏览器内存 + Web Worker 中完成，**业务数据绝不离开本机**。
-  - 第二期重 OCR 能力（PaddleOCR + ZXing-C++）归档在独立服务目录 `services/ocr-worker/`，前端通过可选 HTTP Provider 按需连接。
+  - 全部在线工具（含二期快递单号条码 + 轻量化 ONNX AI 识别）均在用户浏览器内存 + Web Worker 中完成，**业务数据与面单图片绝不离开本机**。
+  - 重型全中文 OCR 能力（165MB PaddleOCR + ZXing-C++）归档在独立目录 `services/ocr-worker/`，供未来三期或内网按需扩展。
 
 ### 推荐阅读顺序
 1. `AGENTS.md`（本文件 — 架构红线、目录地图与新增工具 SOP）
@@ -42,6 +42,7 @@ ops-toolbox/
 │           ├── platform/                  # 稳定底座层（极少改动）
 │           │   ├── registry/              #   ToolPlugin 契约与全局插件注册表
 │           │   ├── execution/             #   统一执行器（Browser Worker / Remote HTTP）
+│           │   ├── handoff/               #   纯内存跨插件数据流转桥（不落盘、零耦合）
 │           │   ├── excel/                 #   公共 Excel IO、19位单号保护、统一样式导出
 │           │   ├── storage/               #   带 schemaVersion 迁移的 localStorage 方案管理
 │           │   ├── ui/                    #   公共账簿风格 UI 组件与错误边界
@@ -51,7 +52,7 @@ ops-toolbox/
 │           │   ├── logistics-reconcile/   #   插件1：物流合并与对账 (A1 升级融合 B4)
 │           │   ├── invoice-pdf/           #   插件2：PDF 发票文字层解析 (原 B1-PDF)
 │           │   ├── image-to-pdf/          #   插件3：批量图片转 PDF (原 B3 轻量版)
-│           │   └── ocr-waybill/           #   插件4：[二期占位] 快递单号双链路识别与复核台
+│           │   └── ocr-waybill/           #   插件4：纯浏览器条码 + 轻量 ONNX 单号识别与复核台
 │           └── __tests__/
 │               └── architecture.test.ts   # ★ 架构边界自动化测试
 ├── services/
@@ -111,11 +112,12 @@ ops-toolbox/
 
 ---
 
-## 6. 阶段 2 标准验证命令速查（预留）
+## 6. 标准验证命令速查
 
+- `pnpm fetch:models`：拷贝本地 `.wasm` 并拉取轻量化 `.onnx` 模型到同源静态暂存目录（不入 Git）
 - `pnpm dev`：本地启动前端开发服务器
 - `pnpm test`：运行 Vitest 单元测试与架构边界测试
 - `pnpm build`：TypeScript 严格编译与 Vite 生产打包
 - `pnpm check:privacy`：执行公开仓库隐私关键词与大文件扫描
 - `pnpm check:all`：一键串联 `check:privacy` + `test` + `build`
-- `cd services/ocr-worker && python -m unittest discover -s tests`：运行二期 Python OCR 单元测试
+- `cd services/ocr-worker && python -m unittest discover -s tests`：运行 Python OCR 单元测试

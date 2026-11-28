@@ -2,13 +2,13 @@ import type { ToolManifest } from '../../platform/registry/types';
 
 export const ocrWaybillManifest: ToolManifest = {
   id: 'ocr-waybill',
-  name: 'AI 快递单号与 OCR',
-  mobileName: '单号OCR',
-  shortDesc: '双链路识别 + 左图右改复核',
-  badge: '二期',
+  name: '快递单号识别',
+  mobileName: '识单号',
+  shortDesc: '条码+本地AI识别 · 左图右改复核',
+  badge: '新',
   category: 'ai-ocr',
-  status: 'planned',
-  executionMode: 'remote-http',
+  status: 'active',
+  executionMode: 'browser-worker',
   order: 4,
-  privacyBadge: '需连接二期 OCR 服务',
+  privacyBadge: '100% 浏览器本地识别',
 };

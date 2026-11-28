@@ -5,6 +5,7 @@
   "description": "轻舟办公台 — 纯浏览器本地计算的电商物流对账、发票解析与图片工具箱",
   "scripts": {
     "dev": "pnpm --filter @ops-toolbox/web dev",
+    "fetch:models": "node scripts/fetch-ocr-models.mjs",
     "build": "pnpm --filter @ops-toolbox/web build",
     "preview": "pnpm --filter @ops-toolbox/web preview",
     "test": "pnpm --filter @ops-toolbox/web test",

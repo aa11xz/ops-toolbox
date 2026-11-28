@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -12,6 +13,12 @@ const IGNORED_DIRS = new Set([
   '__pycache__',
   '.pytest_cache',
 ]);
+
+// Generated runtime build-staging paths (gitignored, fetched at CI build time)
+const GENERATED_STAGING_PREFIXES = [
+  path.join('apps', 'web', 'public', 'models'),
+  path.join('apps', 'web', 'public', 'wasm'),
+];
 
 const FORBIDDEN_EXTENSIONS = new Set([
   '.xlsx',
@@ -51,6 +58,13 @@ function walk(dir) {
     const full = path.join(dir, entry.name);
     const rel = path.relative(ROOT, full);
     if (rel === path.join('scripts', 'check-privacy.mjs')) continue;
+    if (
+      GENERATED_STAGING_PREFIXES.some(
+        (prefix) => rel === prefix || rel.startsWith(`${prefix}${path.sep}`),
+      )
+    ) {
+      continue;
+    }
 
     if (entry.isDirectory()) {
       walk(full);
@@ -85,6 +99,24 @@ function walk(dir) {
 }
 
 walk(ROOT);
+
+// Ensure generated model/wasm staging directories are NEVER git-tracked
+try {
+  const tracked = execSync('git ls-files apps/web/public/models apps/web/public/wasm', {
+    cwd: ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+  if (tracked) {
+    for (const line of tracked.split(/\r?\n/)) {
+      if (line.trim()) {
+        violations.push(`${line.trim()}: generated model/wasm asset must NOT be committed to Git`);
+      }
+    }
+  }
+} catch {
+  // git may not be available in non-git environments
+}
 
 if (violations.length > 0) {
   console.error('[check-privacy] FAILED with violations:');

@@ -138,14 +138,20 @@ export type ConfigMigrator<TData> = (raw: unknown) => VersionedConfig<TData>;
 
 ---
 
-## 5. 二期 `services/ocr-worker` HTTP 协议草案（预留）
+## 5. 二期纯浏览器 OCR 引擎与跨模块流转（v2.0 已落地）
 
-当需要接入本地显卡机器或内网服务器的 PaddleOCR 能力时，二期 `services/ocr-worker/api/` 将提供以下 REST 接口供 `RemoteHttpProvider` 调用（默认开启 CORS 白名单允许 Pages 域名与 `localhost` 访问）：
+1. **浏览器端双层推理 (`tools/ocr-waybill/worker.ts`)**：
+   - 常驻 Web Worker 会话：一次初始化 `zxing-wasm` 与 `onnxruntime-web/wasm`（`numThreads = 1`，无需 COOP/COEP），流式逐张处理 200~300 张面单，工作图封顶 1600px 防止移动端内存溢出；
+   - 纯 TypeScript 实现 DBNet 连通域后处理与 CTC 解码（零 `opencv.js` 依赖），模型与 WASM 由 `scripts/fetch-ocr-models.mjs` 在构建期打入同源静态目录（不进 Git 历史），客户端通过 `Cache Storage` 持久化缓存。
+2. **跨模块零耦合内存流转 (`platform/handoff/ToolHandoffContext.tsx`)**：
+   - `ocr-waybill` 将确认后的单号列表通过纯内存 Context 移交至 `logistics-reconcile`，目标插件动态生成内存 `.xlsx` 并挂载为表 C，彻底不违反“插件间禁止互相 import”不变量，且绝不写入 `localStorage`。
+3. **三期远程/本地重型 OCR 协议预留 (`services/ocr-worker/api/`)**：
+   - 若未来需接入本地显卡机器或云端视觉大模型（含 B3 全中文可搜索 PDF），继续沿用统一 REST 契约：
 
 | 接口 | 方法 | 用途 |
 | :--- | :--- | :--- |
 | `/health` | `GET` | 返回服务状态、PaddleOCR 是否就绪、当前设备（`gpu:0` / `cpu`）与模型校验结果 |
-| `/api/v1/waybill/recognize` | `POST` (`multipart/form-data`) | 接收单张或多张面单图片，返回 ZXing 条码候选、PaddleOCR 候选、高亮坐标框（供网页左图右改渲染）与推荐状态 |
+| `/api/v1/waybill/recognize` | `POST` (`multipart/form-data`) | 接收单张或多张面单图片，返回 ZXing 条码候选、PaddleOCR 候选、高亮坐标框与推荐状态 |
 | `/api/v1/pdf/searchable` | `POST` (`multipart/form-data`) | 接收图片与排版参数，返回写入不可见中文文字层的可搜索 PDF 二进制流 |
 
 ---

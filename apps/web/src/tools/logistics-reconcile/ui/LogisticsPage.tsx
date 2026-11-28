@@ -1,7 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Merge, Play, ShieldCheck, Trash2, X } from 'lucide-react';
+import { writeStyledWorkbook } from '../../../platform/excel/excelIo';
 import { runInWorker } from '../../../platform/execution/workerRunner';
 import type { TaskProgressEvent } from '../../../platform/execution/types';
+import { useToolHandoff } from '../../../platform/handoff/ToolHandoffContext';
 import { loadVersionedConfig, saveVersionedConfig } from '../../../platform/storage/versionedStorage';
 import { Dropzone } from '../../../platform/ui/Dropzone';
 import { Modal } from '../../../platform/ui/Modal';
@@ -46,7 +48,9 @@ interface LocalFileEntry {
 
 export default function LogisticsPage() {
   const { pushToast } = useToast();
+  const { pendingHandoff, clearHandoff } = useToolHandoff();
   const jsonInputRef = useRef<HTMLInputElement>(null);
+  const consumedHandoffRef = useRef<number | null>(null);
 
   const [mode, setMode] = useState<'mode1' | 'mode2'>('mode1');
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -138,6 +142,49 @@ export default function LogisticsPage() {
     await scanFiles(nextEntries, config);
     pushToast(`已加载 ${valid.length} 个表格文件（仅在本地内存处理）`, 'ok');
   };
+
+  // Consume in-memory tracking number handoff from Waybill OCR tool (zero cross-plugin import)
+  useEffect(() => {
+    if (!pendingHandoff || pendingHandoff.kind !== 'tracking-number-list') return;
+    if (consumedHandoffRef.current === pendingHandoff.createdAt) return;
+    consumedHandoffRef.current = pendingHandoff.createdAt;
+
+    const payload = pendingHandoff;
+    clearHandoff(payload.createdAt);
+
+    void (async () => {
+      try {
+        const rows = payload.items.map((item, idx) => [
+          String(idx + 1),
+          item.trackingNumber,
+          item.source,
+          item.statusLabel,
+          item.fileName,
+        ]);
+        const buffer = await writeStyledWorkbook([
+          {
+            name: '面单识别单号表',
+            headers: ['序号', '物流单号', '识别方式', '状态', '图片文件名'],
+            rows,
+          },
+        ]);
+        const virtualFile = new File([buffer], `${payload.batchName}.xlsx`, {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        });
+        setMode('mode1');
+        await handleAddFiles([virtualFile], TABLE_C);
+        pushToast(
+          `已从快递单号识别带入 ${payload.items.length} 条单号，自动设为「表 C（待核对单号表）」！`,
+          'ok',
+        );
+      } catch (err) {
+        pushToast(
+          err instanceof Error ? err.message : '带入面单识别单号表失败',
+          'err',
+        );
+      }
+    })();
+  }, [pendingHandoff, clearHandoff]);
 
   const handleRemoveOneFile = async (id: string) => {
     const nextEntries = localFiles.filter((item) => item.id !== id);

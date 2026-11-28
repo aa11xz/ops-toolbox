@@ -6,6 +6,8 @@ dist/
 *.pdiparams
 *.pdmodel
 *.onnx
+apps/web/public/models/
+apps/web/public/wasm/
 __pycache__/
 *.py[cod]
 .pytest_cache/

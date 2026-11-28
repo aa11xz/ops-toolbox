@@ -40,7 +40,7 @@ export function AppShell({ plugins, activeId, onSelect, children }: AppShellProp
     <div className="app-shell">
       <aside className="rail" aria-label="桌面功能导航">
         <div className="brand">
-          <div className="brand-kicker">OPS TOOLBOX · v1.0</div>
+          <div className="brand-kicker">OPS TOOLBOX · v2.0</div>
           <div className="brand-title">
             <Layers size={20} color="#60A5FA" />
             轻舟办公台
@@ -48,7 +48,7 @@ export function AppShell({ plugins, activeId, onSelect, children }: AppShellProp
           <div className="brand-sub">免安装 · 本地算 · 发链接就能用</div>
         </div>
 
-        <div className="nav-section-label">一期核心工作区</div>
+        <div className="nav-section-label">办公工具区</div>
         <nav className="nav-list">
           {corePlugins.map(({ manifest }) => (
             <button
@@ -61,7 +61,7 @@ export function AppShell({ plugins, activeId, onSelect, children }: AppShellProp
                 <span className="nav-title">{manifest.name}</span>
                 <span className="nav-desc">{manifest.shortDesc}</span>
               </span>
-              <span className="nav-badge">{manifest.badge}</span>
+              {manifest.badge && <span className="nav-badge">{manifest.badge}</span>}
             </button>
           ))}
         </nav>
@@ -97,7 +97,7 @@ export function AppShell({ plugins, activeId, onSelect, children }: AppShellProp
             100% 浏览器本地计算
           </div>
           <div>
-            您的表格、订单号与发票仅在本机浏览器内存中处理，<strong>绝不会上传或保存到 GitHub</strong>，关闭网页即彻底清除。
+            您的表格、订单号、发票与面单图片仅在本机浏览器内存中处理，<strong>绝不会上传或保存到 GitHub</strong>，关闭网页即彻底清除。
           </div>
         </div>
       </aside>

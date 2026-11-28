@@ -27,6 +27,13 @@ jobs:
           node-version: 22
           cache: 'pnpm'
       - run: pnpm install --frozen-lockfile || pnpm install
+      - name: Cache lightweight browser OCR ONNX models
+        uses: actions/cache@v4
+        with:
+          path: apps/web/public/models
+          key: ocr-models-${{ hashFiles('scripts/fetch-ocr-models.mjs') }}
+      - name: Stage WASM runtimes and lightweight ONNX models (same-origin)
+        run: pnpm fetch:models
       - run: pnpm check:privacy
       - run: pnpm test
       - name: Build web app for GitHub Pages

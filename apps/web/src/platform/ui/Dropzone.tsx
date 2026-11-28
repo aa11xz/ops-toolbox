@@ -6,10 +6,19 @@ interface DropzoneProps {
   multiple?: boolean;
   title: string;
   subtitle?: string;
+  /** When true, page-level GlobalImageDropPaste handles drag-and-drop so drops never fire twice. */
+  delegateDropToWindow?: boolean;
   onFiles: (files: File[]) => void;
 }
 
-export function Dropzone({ accept, multiple = true, title, subtitle, onFiles }: DropzoneProps) {
+export function Dropzone({
+  accept,
+  multiple = true,
+  title,
+  subtitle,
+  delegateDropToWindow = false,
+  onFiles,
+}: DropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
 
@@ -34,11 +43,16 @@ export function Dropzone({ accept, multiple = true, title, subtitle, onFiles }: 
         }
       }}
       onDragOver={(e) => {
+        if (delegateDropToWindow) return;
         e.preventDefault();
         setDragging(true);
       }}
-      onDragLeave={() => setDragging(false)}
+      onDragLeave={() => {
+        if (delegateDropToWindow) return;
+        setDragging(false);
+      }}
       onDrop={(e) => {
+        if (delegateDropToWindow) return;
         e.preventDefault();
         setDragging(false);
         handleFiles(e.dataTransfer.files);

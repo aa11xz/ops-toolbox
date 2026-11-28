@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CheckCircle2,
+  ClipboardPaste,
   Download,
   ImagePlus,
   Play,
@@ -9,11 +10,18 @@ import {
   ShieldCheck,
   Square,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { downloadBlob } from '../../../platform/excel/excelIo';
 import { useToolHandoff } from '../../../platform/handoff/ToolHandoffContext';
 import { loadVersionedConfig, saveVersionedConfig } from '../../../platform/storage/versionedStorage';
 import { Dropzone } from '../../../platform/ui/Dropzone';
+import { GlobalImageDropPaste } from '../../../platform/ui/GlobalImageDropPaste';
+import {
+  filterDuplicateExactFiles,
+  isImageFile,
+  readImagesFromSystemClipboard,
+} from '../../../platform/ui/imageIntake';
 import { useToast } from '../../../platform/ui/ToastContext';
 import {
   findDuplicateNumberMap,
@@ -81,9 +89,18 @@ export default function OcrWaybillPage() {
 
   const sessionRef = useRef<WaybillWorkerSession | null>(null);
   const cancelRef = useRef(false);
+  const drainingRef = useRef(false);
+  const pendingQueueRef = useRef<WaybillItem[]>([]);
+  const runDoneCountRef = useRef(0);
+  const runTotalCountRef = useRef(0);
+  const itemsRef = useRef<WaybillItem[]>([]);
+  const configRef = useRef<WaybillToolConfig>(config);
   const lastExportUrlRef = useRef<string | null>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+
+  itemsRef.current = items;
+  configRef.current = config;
 
   useEffect(() => {
     const session = new WaybillWorkerSession((status) => {
@@ -92,6 +109,7 @@ export default function OcrWaybillPage() {
     sessionRef.current = session;
     return () => {
       cancelRef.current = true;
+      pendingQueueRef.current = [];
       session.dispose();
       sessionRef.current = null;
       if (lastExportUrlRef.current) {
@@ -104,6 +122,7 @@ export default function OcrWaybillPage() {
   const updateConfig = (patch: Partial<WaybillToolConfig>) => {
     const next: WaybillToolConfig = { ...config, ...patch, schemaVersion: 2 };
     setConfig(next);
+    configRef.current = next;
     saveVersionedConfig(WAYBILL_CONFIG_STORAGE_KEY, 2, next);
   };
 
@@ -137,25 +156,38 @@ export default function OcrWaybillPage() {
     return { total: items.length, queued, done, autoConfirmed, review, confirmed, duplicateImages };
   }, [items, duplicateMap]);
 
-  const runBatchOnItems = async (targetItems: WaybillItem[], runConfig: WaybillToolConfig) => {
-    if (targetItems.length === 0 || !sessionRef.current) return;
+  /**
+   * Continuous auto-draining recognition queue:
+   * Users can keep Ctrl+V pasting or dragging more WeChat/QQ photos WHILE recognition is already running,
+   * and every newly appended image is picked up seamlessly in the same pass!
+   */
+  const drainQueue = async () => {
+    if (drainingRef.current || !sessionRef.current) return;
+    if (pendingQueueRef.current.length === 0) return;
+
+    drainingRef.current = true;
     cancelRef.current = false;
     setIsRunning(true);
     setOcrWarningBanner(null);
 
-    const total = targetItems.length;
-    let processed = 0;
+    const hadDoneBefore = itemsRef.current.some((x) => x.state === 'done');
+    runDoneCountRef.current = 0;
+    runTotalCountRef.current = pendingQueueRef.current.length;
+
     let firstReviewId: string | null = null;
     let firstDoneId: string | null = null;
     let reviewHitCount = 0;
     let autoHitCount = 0;
 
-    setBatchProgress({ done: 0, total, currentName: targetItems[0].fileName });
+    while (pendingQueueRef.current.length > 0 && !cancelRef.current) {
+      const item = pendingQueueRef.current.shift()!;
+      const runCfg = configRef.current;
 
-    for (const item of targetItems) {
-      if (cancelRef.current) break;
-
-      setBatchProgress({ done: processed, total, currentName: item.fileName });
+      setBatchProgress({
+        done: runDoneCountRef.current,
+        total: runTotalCountRef.current,
+        currentName: item.fileName,
+      });
       setItems((prev) =>
         prev.map((x) => (x.id === item.id ? { ...x, state: 'processing' } : x)),
       );
@@ -165,9 +197,9 @@ export default function OcrWaybillPage() {
         const rgba = await decodeImageFileToRgba(item.file, 1600);
         const workW = rgba.width;
         const workH = rgba.height;
-        const { output, ocrWarning } = await sessionRef.current.recognizeRgba(rgba, {
-          mode: runConfig.mode,
-          rulePreset: runConfig.rulePreset,
+        const { output, ocrWarning } = await sessionRef.current!.recognizeRgba(rgba, {
+          mode: runCfg.mode,
+          rulePreset: runCfg.rulePreset,
         });
         const stripDataUrl = await generateFocusStripDataUrl(
           item.file,
@@ -241,41 +273,87 @@ export default function OcrWaybillPage() {
         );
       }
 
-      processed++;
-      setBatchProgress({ done: processed, total, currentName: item.fileName });
+      runDoneCountRef.current += 1;
+      setBatchProgress({
+        done: runDoneCountRef.current,
+        total: runTotalCountRef.current,
+        currentName: item.fileName,
+      });
     }
 
+    drainingRef.current = false;
     setIsRunning(false);
     setBatchProgress(null);
 
     if (cancelRef.current) {
-      pushToast(`已停止识别（已完成 ${processed} / ${total} 张）`, 'info');
-    } else if (reviewHitCount > 0) {
-      setReviewScope('review');
-      setActiveTab('review');
-      if (firstReviewId) setActiveInspectId(firstReviewId);
       pushToast(
-        `识别完成：${autoHitCount} 张绿灯通过，${reviewHitCount} 张待核对（核对台也可随时切到“仅绿灯已通过”抽查）`,
+        `已停止识别（已完成 ${runDoneCountRef.current} / ${runTotalCountRef.current} 张）`,
+        'info',
+      );
+      return;
+    }
+
+    if (reviewHitCount > 0) {
+      // Only auto-switch to review workbench on first batch so subsequent WeChat pastes don't interrupt list browsing
+      if (!hadDoneBefore) {
+        setReviewScope('review');
+        setActiveTab('review');
+        if (firstReviewId) setActiveInspectId(firstReviewId);
+      }
+      pushToast(
+        `识别完成：新增 ${autoHitCount} 张绿灯通过，${reviewHitCount} 张待核对`,
         'ok',
       );
-    } else {
-      setReviewScope('passed');
-      setActiveTab('list');
-      if (firstDoneId) setActiveInspectId(firstDoneId);
-      pushToast(`全部 ${autoHitCount} 张面单已自动识别通过，可在列表看小图或点进核对台抽查！`, 'ok');
+    } else if (autoHitCount > 0) {
+      if (!hadDoneBefore) {
+        setReviewScope('passed');
+        setActiveTab('list');
+        if (firstDoneId) setActiveInspectId(firstDoneId);
+      }
+      pushToast(`全部 ${autoHitCount} 张面单已自动识别通过！`, 'ok');
     }
   };
 
-  const handleAddFiles = (files: File[], autoStart = false) => {
-    const valid = files.filter(
-      (f) => f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|bmp|heic)$/i.test(f.name),
-    );
+  const enqueueItemsForRecognition = (toRun: WaybillItem[]) => {
+    if (toRun.length === 0) return;
+    const queuedIds = new Set(pendingQueueRef.current.map((i) => i.id));
+    let addedCount = 0;
+    for (const item of toRun) {
+      if (!queuedIds.has(item.id)) {
+        pendingQueueRef.current.push(item);
+        queuedIds.add(item.id);
+        addedCount++;
+      }
+    }
+    if (drainingRef.current) {
+      runTotalCountRef.current += addedCount;
+      setBatchProgress((prev) =>
+        prev ? { ...prev, total: runTotalCountRef.current } : prev,
+      );
+    } else {
+      void drainQueue();
+    }
+  };
+
+  const handleAddFiles = (
+    files: File[],
+    source: 'pick' | 'drop' | 'paste' | 'camera' = 'pick',
+  ) => {
+    const valid = files.filter(isImageFile);
     if (valid.length === 0) {
       pushToast('请选择 JPG / PNG / WebP 等常见面单图片', 'err');
       return;
     }
 
-    const added: WaybillItem[] = valid.map((file, idx) => ({
+    const existingFiles = itemsRef.current.map((i) => i.file);
+    const { fresh, skippedCount } = filterDuplicateExactFiles(valid, existingFiles);
+
+    if (fresh.length === 0) {
+      pushToast(`这 ${skippedCount} 张图片已在当前列表中，已自动跳过避免重复`, 'info');
+      return;
+    }
+
+    const added: WaybillItem[] = fresh.map((file, idx) => ({
       id: `wb_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
       file,
       fileName: file.name || `拍照面单_${idx + 1}.jpg`,
@@ -299,24 +377,58 @@ export default function OcrWaybillPage() {
     }));
 
     setItems((prev) => [...prev, ...added]);
-    pushToast(`已添加 ${added.length} 张面单图片（仅保留在本机浏览器内存）`, 'ok');
 
-    if (autoStart && !isRunning) {
-      void runBatchOnItems(added, config);
+    const sourceLabel =
+      source === 'paste'
+        ? '已从剪贴板粘贴'
+        : source === 'drop'
+          ? '已拖入'
+          : source === 'camera'
+            ? '已拍照添加'
+            : '已添加';
+    const skipNote = skippedCount > 0 ? `（跳过 ${skippedCount} 张完全相同文件）` : '';
+    const shouldAuto = source === 'camera' || configRef.current.autoStart;
+
+    pushToast(
+      `${sourceLabel} ${added.length} 张面单${skipNote}${shouldAuto ? '，自动开始识别...' : ''}`,
+      'ok',
+    );
+
+    if (shouldAuto) {
+      enqueueItemsForRecognition(added);
+    }
+  };
+
+  const handlePasteButtonClick = async () => {
+    try {
+      const files = await readImagesFromSystemClipboard();
+      if (files.length === 0) {
+        pushToast('剪贴板里当前没有图片——请在微信/QQ 里右键“复制图片”后再点此按钮或按 Ctrl+V', 'info');
+        return;
+      }
+      handleAddFiles(files, 'paste');
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : '请直接按键盘 Ctrl+V 粘贴微信/QQ/截图里的图片',
+        'info',
+      );
     }
   };
 
   const handleStartQueued = () => {
     const queued = items.filter((i) => i.state === 'queued');
     if (queued.length === 0) {
-      pushToast('当前没有待识别的新图片，可点「重新识别全部」或继续添图', 'info');
+      pushToast('当前没有待识别的新图片，可点「重新识别全部」或继续粘贴/拖入图片', 'info');
       return;
     }
-    void runBatchOnItems(queued, config);
+    enqueueItemsForRecognition(queued);
   };
 
   const handleRerunAll = () => {
     if (items.length === 0) return;
+    pendingQueueRef.current = [];
     const reset = items.map((i) => ({
       ...i,
       state: 'queued' as const,
@@ -326,11 +438,13 @@ export default function OcrWaybillPage() {
       stripDataUrl: undefined,
     }));
     setItems(reset);
-    void runBatchOnItems(reset, config);
+    enqueueItemsForRecognition(reset);
   };
 
   const handleStop = () => {
     cancelRef.current = true;
+    pendingQueueRef.current = [];
+    drainingRef.current = false;
     sessionRef.current?.dispose();
     sessionRef.current = new WaybillWorkerSession((status) => setModelStatus(status));
     setItems((prev) =>
@@ -342,6 +456,7 @@ export default function OcrWaybillPage() {
 
   const handleClearAll = () => {
     if (isRunning) handleStop();
+    pendingQueueRef.current = [];
     setItems([]);
     setActiveInspectId(null);
     setOcrWarningBanner(null);
@@ -384,6 +499,7 @@ export default function OcrWaybillPage() {
   };
 
   const handleRemoveItem = (id: string) => {
+    pendingQueueRef.current = pendingQueueRef.current.filter((i) => i.id !== id);
     setItems((prev) => prev.filter((item) => item.id !== id));
     if (activeInspectId === id) setActiveInspectId(null);
   };
@@ -412,7 +528,6 @@ export default function OcrWaybillPage() {
         lastExportUrlRef.current = null;
       }
 
-      // Keep Blob URL alive until next export/clear so fallback anchor works 100% reliably
       const url = downloadBlob(blob, filename, { revokeAfterMs: 0 });
       lastExportUrlRef.current = url;
       setLastExport({ url, filename, rowCount });
@@ -500,6 +615,18 @@ export default function OcrWaybillPage() {
 
   return (
     <>
+      <GlobalImageDropPaste
+        title="松开鼠标，批量导入面单图片"
+        subtitle="支持从微信 / QQ / 桌面一次多选拖入，或直接拖入整个文件夹（也可随时 Ctrl+V 粘贴）"
+        onImages={(files, source) => handleAddFiles(files, source)}
+        onEmptyDrop={() =>
+          pushToast(
+            '未读取到图片文件——在微信/QQ 中右键「复制图片」后直接按 Ctrl+V，或选中图片从文件夹/桌面拖入即可！',
+            'info',
+          )
+        }
+      />
+
       <div className="alert alert-ok">
         <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 2 }} />
         <div>
@@ -523,7 +650,7 @@ export default function OcrWaybillPage() {
           <div>
             <h2 className="card-title">1. 导入面单照片与识别设置</h2>
             <div className="card-sub">
-              支持电脑一次拖入几十~几百张面单，或手机相册批量多选 / 现场连拍追加
+              支持微信 / QQ 复制后直接 <strong>Ctrl+V</strong> 粘贴、全页面多选拖入图片/整个文件夹，以及手机相册与连拍
             </div>
           </div>
           {items.length > 0 && (
@@ -541,9 +668,10 @@ export default function OcrWaybillPage() {
         <Dropzone
           accept="image/*"
           multiple
-          title="拖拽面单图片到这里，或点击从电脑/相册批量选择"
-          subtitle="支持 JPG / PNG / WebP · 每次建议 200~300 张以内 · 选完点击下方「开始批量识别」或手机拍照即自动识别"
-          onFiles={(files) => handleAddFiles(files, false)}
+          delegateDropToWindow
+          title="微信 / QQ / 桌面多选图片或整个文件夹，拖到页面任意位置即可导入"
+          subtitle="也可直接按 Ctrl+V 粘贴微信/QQ/截图图片 · 支持 JPG / PNG / WebP（每次建议 200~300 张以内）"
+          onFiles={(files) => handleAddFiles(files, 'pick')}
         />
 
         <input
@@ -554,7 +682,7 @@ export default function OcrWaybillPage() {
           style={{ display: 'none' }}
           onChange={(e) => {
             const list = Array.from(e.target.files ?? []);
-            if (list.length > 0) handleAddFiles(list, false);
+            if (list.length > 0) handleAddFiles(list, 'pick');
             e.target.value = '';
           }}
         />
@@ -566,12 +694,20 @@ export default function OcrWaybillPage() {
           style={{ display: 'none' }}
           onChange={(e) => {
             const list = Array.from(e.target.files ?? []);
-            if (list.length > 0) handleAddFiles(list, true);
+            if (list.length > 0) handleAddFiles(list, 'camera');
             e.target.value = '';
           }}
         />
 
         <div className="btn-group btn-group-mobile-full" style={{ marginTop: 12 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void handlePasteButtonClick()}
+          >
+            <ClipboardPaste size={16} />
+            粘贴剪贴板图片 (Ctrl+V)
+          </button>
           <button
             type="button"
             className="btn"
@@ -588,6 +724,24 @@ export default function OcrWaybillPage() {
             <Camera size={16} />
             手机直接拍照并自动识别
           </button>
+        </div>
+
+        <div className="shortcut-hint-bar">
+          <span>
+            <span className="kbd-pill">Ctrl+V</span> 微信/QQ 复制图片随时贴入
+          </span>
+          <span>·</span>
+          <span>
+            <span className="kbd-pill">整页拖拽</span> 微信/QQ 多选图片或文件夹直接松手
+          </span>
+          <span>·</span>
+          <span>
+            <span className="kbd-pill">← / →</span> 核对台快速翻图
+          </span>
+          <span>·</span>
+          <span>
+            <span className="kbd-pill">Enter</span> 确认并跳下一张
+          </span>
         </div>
 
         <div className="form-grid" style={{ marginTop: 14 }}>
@@ -632,35 +786,69 @@ export default function OcrWaybillPage() {
           </div>
         </div>
 
-        <div className="btn-group btn-group-mobile-full" style={{ marginTop: 14 }}>
-          {!isRunning ? (
-            <>
-              <button
-                type="button"
-                className="btn btn-primary"
-                disabled={stats.queued === 0}
-                onClick={handleStartQueued}
-              >
-                <Play size={16} />
-                开始批量识别{stats.queued > 0 ? `（待处理 ${stats.queued} 张）` : ''}
-              </button>
-              {stats.done > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+            marginTop: 14,
+          }}
+        >
+          <label
+            htmlFor="waybill-autostart-toggle"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 8,
+              cursor: 'pointer',
+              fontSize: 13,
+              fontWeight: 600,
+              color: 'var(--text-primary)',
+            }}
+          >
+            <input
+              id="waybill-autostart-toggle"
+              type="checkbox"
+              checked={config.autoStart}
+              onChange={(e) => updateConfig({ autoStart: e.target.checked })}
+              style={{ width: 16, height: 16, accentColor: 'var(--primary)' }}
+            />
+            <Zap size={14} color="var(--primary)" />
+            拖入或 Ctrl+V 粘贴图片后自动开始识别（免手动点开始）
+          </label>
+
+          <div className="btn-group btn-group-mobile-full">
+            {!isRunning ? (
+              <>
                 <button
                   type="button"
-                  className="btn"
-                  onClick={handleRerunAll}
+                  className="btn btn-primary"
+                  disabled={stats.queued === 0}
+                  onClick={handleStartQueued}
                 >
-                  <RefreshCw size={15} />
-                  用当前规则重新识别全部（{stats.total} 张）
+                  <Play size={16} />
+                  开始批量识别{stats.queued > 0 ? `（待处理 ${stats.queued} 张）` : ''}
                 </button>
-              )}
-            </>
-          ) : (
-            <button type="button" className="btn btn-danger" onClick={handleStop}>
-              <Square size={15} />
-              停止识别
-            </button>
-          )}
+                {stats.done > 0 && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={handleRerunAll}
+                  >
+                    <RefreshCw size={15} />
+                    用当前规则重新识别全部（{stats.total} 张）
+                  </button>
+                )}
+              </>
+            ) : (
+              <button type="button" className="btn btn-danger" onClick={handleStop}>
+                <Square size={15} />
+                停止识别
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -702,7 +890,7 @@ export default function OcrWaybillPage() {
         </div>
       )}
 
-      {/* Fallback Direct Save Bar (100% immune to browser multi-download blockers) */}
+      {/* Fallback Direct Save Bar */}
       {lastExport && (
         <div className="alert alert-ok" style={{ alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

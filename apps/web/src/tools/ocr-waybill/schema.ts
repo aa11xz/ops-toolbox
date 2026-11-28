@@ -5,6 +5,8 @@ export interface WaybillToolConfig {
   schemaVersion: 2;
   mode: RecognitionMode;
   rulePreset: RulePreset;
+  /** Automatically start recognizing as soon as images are pasted, dropped, or picked. */
+  autoStart: boolean;
   /** Reserved for future optional remote OCR endpoint (Phase 3 / cloud / local GPU). */
   remoteEndpoint: string;
 }
@@ -16,6 +18,7 @@ export function createDefaultWaybillConfig(): WaybillToolConfig {
     schemaVersion: 2,
     mode: 'smart_cascade',
     rulePreset: 'mainstream_cn',
+    autoStart: true,
     remoteEndpoint: '',
   };
 }
@@ -33,6 +36,7 @@ export function migrateWaybillConfig(raw: unknown): WaybillToolConfig {
     data.mode === 'strict_dual' ? 'strict_dual' : 'smart_cascade';
   const rulePreset: RulePreset =
     data.rulePreset === 'strict_digits_12_14' ? 'strict_digits_12_14' : 'mainstream_cn';
+  const autoStart = data.autoStart === false ? false : true;
   const remoteEndpoint =
     typeof data.remoteEndpoint === 'string'
       ? data.remoteEndpoint
@@ -44,6 +48,7 @@ export function migrateWaybillConfig(raw: unknown): WaybillToolConfig {
     schemaVersion: 2,
     mode,
     rulePreset,
+    autoStart,
     remoteEndpoint,
   };
 }

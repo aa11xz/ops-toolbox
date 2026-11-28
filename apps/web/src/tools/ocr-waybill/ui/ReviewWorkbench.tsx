@@ -265,6 +265,22 @@ export function ReviewWorkbench({
       if (!currentItem) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'ArrowLeft') {
+        const idx = activeList.findIndex((i) => i.id === currentItem.id);
+        if (idx > 0) {
+          e.preventDefault();
+          onSelectId(activeList[idx - 1].id);
+        }
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        const idx = activeList.findIndex((i) => i.id === currentItem.id);
+        if (idx >= 0 && idx + 1 < activeList.length) {
+          e.preventDefault();
+          onSelectId(activeList[idx + 1].id);
+        }
+        return;
+      }
       const num = Number(e.key);
       if (num >= 1 && num <= candidateButtons.length) {
         e.preventDefault();
@@ -274,7 +290,7 @@ export function ReviewWorkbench({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [currentItem, candidateButtons]);
+  }, [currentItem, candidateButtons, activeList, onSelectId]);
 
   const switchScope = (nextScope: ReviewScope) => {
     onScopeChange(nextScope);

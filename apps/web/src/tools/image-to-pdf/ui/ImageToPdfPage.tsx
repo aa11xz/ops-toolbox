@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Camera,
   CheckCircle2,
+  ClipboardPaste,
   Download,
   FileSearch,
   ShieldCheck,
@@ -12,6 +13,12 @@ import {
 import { downloadBlob } from '../../../platform/excel/excelIo';
 import type { TaskProgressEvent } from '../../../platform/execution/types';
 import { Dropzone } from '../../../platform/ui/Dropzone';
+import { GlobalImageDropPaste } from '../../../platform/ui/GlobalImageDropPaste';
+import {
+  filterDuplicateExactFiles,
+  isImageFile,
+  readImagesFromSystemClipboard,
+} from '../../../platform/ui/imageIntake';
 import { ProgressBanner } from '../../../platform/ui/ProgressBanner';
 import { useToast } from '../../../platform/ui/ToastContext';
 import type { ImageOutputMode, ImagePageSizeMode } from '../core/converter';
@@ -170,21 +177,45 @@ export default function ImageToPdfPage() {
     return workerRef.current;
   };
 
-  const handleAddImages = (files: File[]) => {
-    const valid = files.filter(
-      (f) => /\.(png|jpe?g|webp|bmp|gif)$/i.test(f.name) || f.type.startsWith('image/'),
-    );
+  const handleAddImages = (files: File[], source: 'pick' | 'drop' | 'paste' = 'pick') => {
+    const valid = files.filter(isImageFile);
     if (valid.length === 0) {
       pushToast('请选择 JPG / PNG / WEBP / BMP 图片文件', 'err');
       return;
     }
-    const added = valid.map((file, idx) => ({
+    const { fresh, skippedCount } = filterDuplicateExactFiles(
+      valid,
+      queue.map((q) => q.file),
+    );
+    if (fresh.length === 0) {
+      pushToast(`这 ${skippedCount} 张图片已在队列中，已自动跳过重复文件`, 'info');
+      return;
+    }
+    const added = fresh.map((file, idx) => ({
       id: `${Date.now()}_${idx}_${file.name}`,
       file,
       previewUrl: URL.createObjectURL(file),
     }));
     setQueue((prev) => [...prev, ...added]);
-    pushToast(`已添加 ${added.length} 张图片`, 'ok');
+    const prefix = source === 'paste' ? '已从剪贴板粘贴' : source === 'drop' ? '已拖入' : '已添加';
+    const note = skippedCount > 0 ? `（跳过 ${skippedCount} 张重复文件）` : '';
+    pushToast(`${prefix} ${added.length} 张图片${note}`, 'ok');
+  };
+
+  const handlePasteButtonClick = async () => {
+    try {
+      const files = await readImagesFromSystemClipboard();
+      if (files.length === 0) {
+        pushToast('剪贴板里当前没有图片——请在微信/QQ 里右键「复制图片」后再点此按钮或按 Ctrl+V', 'info');
+        return;
+      }
+      handleAddImages(files, 'paste');
+    } catch (err) {
+      pushToast(
+        err instanceof Error ? err.message : '请直接按键盘 Ctrl+V 粘贴微信/QQ/截图图片',
+        'info',
+      );
+    }
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
@@ -307,6 +338,19 @@ export default function ImageToPdfPage() {
 
   return (
     <>
+      <GlobalImageDropPaste
+        disabled={Boolean(progress)}
+        title="松开鼠标，批量加入待转 PDF 队列"
+        subtitle="支持微信 / QQ / 桌面多选拖入图片或整个文件夹，也可随时按 Ctrl+V 粘贴"
+        onImages={(files, source) => handleAddImages(files, source)}
+        onEmptyDrop={() =>
+          pushToast(
+            '未读取到图片文件——在微信/QQ 中右键「复制图片」后直接按 Ctrl+V，或从文件夹/桌面拖入即可！',
+            'info',
+          )
+        }
+      />
+
       <div className="alert alert-ok">
         <ShieldCheck size={17} style={{ flexShrink: 0, marginTop: 2 }} />
         <div>
@@ -422,9 +466,10 @@ export default function ImageToPdfPage() {
         <Dropzone
           accept="image/*"
           multiple
-          title="点击从相册/文件选择或拖拽多张图片"
-          subtitle="手机端可直接从系统相册多选照片并调整页序"
-          onFiles={handleAddImages}
+          delegateDropToWindow
+          title="微信 / QQ / 桌面多选图片或整个文件夹，拖到页面任意位置即可加入"
+          subtitle="也可随时按 Ctrl+V 粘贴微信/QQ/截图图片 · 手机端可直接从相册多选并调整页序"
+          onFiles={(files) => handleAddImages(files, 'pick')}
         />
 
         <input
@@ -435,11 +480,20 @@ export default function ImageToPdfPage() {
           style={{ display: 'none' }}
           onChange={(e) => {
             const list = Array.from(e.target.files ?? []);
-            if (list.length > 0) handleAddImages(list);
+            if (list.length > 0) handleAddImages(list, 'pick');
             e.target.value = '';
           }}
         />
         <div className="btn-group btn-group-mobile-full" style={{ marginTop: 10 }}>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            disabled={Boolean(progress)}
+            onClick={() => void handlePasteButtonClick()}
+          >
+            <ClipboardPaste size={15} />
+            粘贴剪贴板图片 (Ctrl+V)
+          </button>
           <button
             type="button"
             className="btn btn-sm"
